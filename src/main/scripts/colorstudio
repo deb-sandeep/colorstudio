@@ -1,0 +1,16 @@
+#!/bin/bash
+
+#
+# Launches Color Studio from an unpacked distribution (lib/ next to this script).
+#
+
+cd `dirname $0`
+SCRIPTDIR=`pwd`
+cd - > /dev/null
+
+CP="$SCRIPTDIR/lib/*"
+
+# --add-exports: lets the image view use trackpad pinch-zoom on macOS
+java -Xdock:name="Color Studio" \
+     --add-exports java.desktop/com.apple.eawt.event=ALL-UNNAMED \
+     -classpath "$CP" com.sandy.colorstudio.ColorStudioMain "$@"
