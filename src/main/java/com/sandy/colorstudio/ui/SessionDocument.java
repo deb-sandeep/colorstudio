@@ -131,6 +131,30 @@ public class SessionDocument {
 
     // ---------------- Commands ----------------
 
+    /**
+     * Starts afresh: an untitled session with one empty Untitled palette and
+     * every setting at its default, no target and no image, as at a first
+     * launch. Asks about unsaved session and palette changes first. The
+     * window layout and theme stay as they are. The old session is no longer
+     * the one reopened at the next launch.
+     *
+     * @return true if the new session was started, false if the user cancelled
+     */
+    public boolean newSession() {
+        if( !confirmDiscard() ) return false ;
+        if( !paletteDoc.confirmDiscardAll() ) return false ;
+
+        model.replaceOpenPalettes( List.of(), 0 ) ;
+        restore( model, new Session( null, null, null, null, null, null, null, null ) ) ;
+
+        file  = null ;
+        saved = comparable( capture( model ) ) ;
+        prefs.remove( PREF_LAST_SESSION ) ;
+        dirty = false ;
+        fireChanged() ;
+        return true ;
+    }
+
     public void open() {
         if( !confirmDiscard() ) return ;
 

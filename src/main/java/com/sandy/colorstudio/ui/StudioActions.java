@@ -31,7 +31,7 @@ public final class StudioActions {
 
     public enum Id {
         NEW_PALETTE, OPEN_PALETTE, SAVE_PALETTE, SAVE_PALETTE_AS, CLOSE_PALETTE,
-        OPEN_SESSION, SAVE_SESSION, SAVE_SESSION_AS,
+        NEW_SESSION, OPEN_SESSION, SAVE_SESSION, SAVE_SESSION_AS,
         ADD_TO_PALETTE, REMOVE_FROM_PALETTE, CLEAR_PALETTE,
         ADD_TO_MIX, ADD_MIX_TO_PALETTE, UPDATE_MIX, LOAD_MIX, CLEAR_MIX,
         FIND_MIX, CLEAR_TARGET,
@@ -49,6 +49,7 @@ public final class StudioActions {
         void savePalette() ;
         void savePaletteAs() ;
         void closePalette() ;
+        void newSession() ;
         void openSession() ;
         void saveSession() ;
         void saveSessionAs() ;
@@ -74,6 +75,8 @@ public final class StudioActions {
                 .putValue( Action.SHORT_DESCRIPTION, "Close the active palette's tab (asks about unsaved changes)" ) ;
         actions.get( Id.NEW_PALETTE ) .putValue( Action.SHORT_DESCRIPTION, "Open a new, empty palette in its own tab" ) ;
         actions.get( Id.OPEN_PALETTE ).putValue( Action.SHORT_DESCRIPTION, "Open palette files, each in its own tab" ) ;
+        define( Id.NEW_SESSION,     "New session",       key( KeyEvent.VK_N, MENU | SHIFT ), host::newSession )
+                .putValue( Action.SHORT_DESCRIPTION, "Start an untitled session with an empty palette (asks about unsaved changes)" ) ;
         define( Id.OPEN_SESSION,    "Open session…",     key( KeyEvent.VK_O, MENU | SHIFT ), host::openSession ) ;
         define( Id.SAVE_SESSION,    "Save session",      key( KeyEvent.VK_S, MENU | SHIFT ), host::saveSession ) ;
         define( Id.SAVE_SESSION_AS, "Save session as…",  null,                               host::saveSessionAs ) ;

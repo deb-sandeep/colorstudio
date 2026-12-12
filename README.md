@@ -120,6 +120,12 @@ recipe that matches it (ΔE 0.3).*
   smoothness. It can show over a faded copy of the image.
 - **Grid overlay** with set columns, rows and line colour, for transferring a
   drawing.
+- **Perspective guides** (⇧⌘P): finds the image's vanishing points (up to 4)
+  and draws guide lines running to each, in its own colour, with the lines it
+  found traced on to their point and the estimated horizon. A point can lie in
+  the image, off it (an arrow on the edge points to it) or at infinity
+  (parallel guides). Set how many points, the shortest line used, the guides
+  per point and their opacity in the tool panel; hide any point.
 - **Operations pipeline:**
   - Crop, which has ratio presets.
   - Blur and pixelate, applied to the whole image or to a rectangle or lasso

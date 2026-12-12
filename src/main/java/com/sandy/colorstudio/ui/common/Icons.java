@@ -37,7 +37,8 @@ public final class Icons {
         ADD_TO_MIX, CHECK, SAVE_AS_NEW, RESET, MAXIMIZE,
         UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE,
         GRID, CROP, FREEFORM, ROTATE, OPTIONS, SKETCH, FADE,
-        BLUR, PIXELATE, LASSO, BLUR_REGION, PIXELATE_REGION, CLEAR_SELECTION, UNDO_ALL
+        BLUR, PIXELATE, LASSO, BLUR_REGION, PIXELATE_REGION, CLEAR_SELECTION, UNDO_ALL,
+        PERSPECTIVE
     }
 
     private Icons() {}
@@ -462,6 +463,14 @@ public final class Icons {
                     g.draw( new Line2D.Double( 5, 5, 11, 11 ) ) ;
                     g.draw( new Line2D.Double( 11, 5, 5, 11 ) ) ;
                 }
+                break ;
+            case PERSPECTIVE:     // a horizon with lines running to a point on it
+                g.draw( new Line2D.Double( 1, 6.5, 15, 6.5 ) ) ;
+                g.fill( new Ellipse2D.Double( 6.6, 5.1, 2.8, 2.8 ) ) ;
+                g.draw( new Line2D.Double( 8, 6.5, 1.5, 14.5 ) ) ;
+                g.draw( new Line2D.Double( 8, 6.5, 5.5, 14.5 ) ) ;
+                g.draw( new Line2D.Double( 8, 6.5, 10.5, 14.5 ) ) ;
+                g.draw( new Line2D.Double( 8, 6.5, 14.5, 14.5 ) ) ;
                 break ;
             case GRID:            // a frame split into thirds
                 g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 2, 2 ) ) ;

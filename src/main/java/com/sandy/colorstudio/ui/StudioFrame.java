@@ -213,6 +213,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     @Override public void savePalette()   { paletteDoc.save() ;       }
     @Override public void savePaletteAs() { paletteDoc.saveAs() ;     }
     @Override public void closePalette()  { paletteDoc.close() ;      }
+    @Override public void newSession()    { sessionDoc.newSession() ; }
     @Override public void openSession()   { sessionDoc.open() ;       }
     @Override public void saveSession()   { sessionDoc.save() ;       }
     @Override public void saveSessionAs() { sessionDoc.saveAs() ;     }

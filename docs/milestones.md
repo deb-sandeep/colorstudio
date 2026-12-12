@@ -393,6 +393,12 @@ Notes:
   The theme and panel sizes are saved with the session but, like the selection, changing
   them doesn't by itself mark it unsaved. `SessionDocument.Shell` (the frame) captures and
   applies the layout; `StudioModel.restoreSession` takes the saved results. 110 tests in total.
+- **New session (added after M9 started).** File → New session (⇧⌘N) starts an untitled
+  session as at a first launch: one empty Untitled palette, default settings, no target, no
+  mix and no image. It asks Save / Discard / Cancel about the session, then about each unsaved
+  palette. The window layout and theme stay as they are. The old session is forgotten as the
+  one to reopen at launch. Code: `SessionDocument.newSession`, the `NEW_SESSION` action.
+  Test: `NewSessionTest` (3); 263 tests in total.
 
 ## M7 — Image I: load, view, sample
 
@@ -753,6 +759,49 @@ Notes:
 - **Not yet:** the clusters layer on the wheel and the live coverage line.
 - **Tests.** `ColourClustersTest` (4), `PaletteOptimiserTest` (5, including `bestWith`), one
   `PaletteEditingTest` case; 168 tests in total.
+
+- **Perspective guides (added during M9).**
+  - **What it does:** a view toggle like the grid (tool rail, Image menu, ⇧⌘P). It finds the
+    image's vanishing points and draws, for each in its own colour (red, green, blue, amber): a
+    fan of guide lines from the point across the image (parallel lines for a point at
+    infinity), the straight lines found that run to it with dashed traces carrying them on to
+    it, and a marker: a ring in the image, or an arrow at the nearest place on the edge for a
+    point off the image. The estimated horizon is a dashed yellow line. Lines have a faint dark
+    halo. Not part of the image: Save and Export leave it out; hidden while cropping.
+  - **Perspective section** (tool panel): what was found ("3 vanishing points from 309 lines"),
+    a row per point (swatch, tick to hide it, line count, where it lies: "off to the left, at
+    −460, 397", "at infinity: lines stay upright"); Find up to 1–4 points; Shortest line 1–10%
+    of the longer side (both search again); Guide lines per point 0–40; Lines found, traced to
+    their point; Horizon; Opacity. All app preferences; on/off and hidden points are not saved
+    with the session.
+  - **Lines:** the image is reduced to 1000 px, greyed, lightly blurred, Sobel gradient. Edge
+    pixels pointing the same way (within 22.5°) are grown into regions, strongest first (the
+    core of LSD); a region long (≥ the shortest line), thin (4 : 1) and well filled (45%)
+    becomes a segment along its weighted main axis. A region that fails is grown again at
+    11.25° and 5.6°, which splits an edge from a neighbour it ran into (the sea line from the
+    wave crests under it).
+  - **Points:** sequential RANSAC in homogeneous coordinates (so points at infinity come
+    naturally): two length-weighted segments meet at a candidate, scored by the length of the
+    segments pointing at it within 2°; refined by weighted least squares (smallest eigenvector,
+    Jacobi), up to three rounds. Its segments are then taken out and the search repeats. A point
+    needs 5 segments not all on one line, and 8% of the first point's support. A point within
+    12° of one already found, as a camera (focal 1.5 half-sizes) sees them, is the same one and
+    dropped. Farther than 60 half-sizes counts as at infinity. Fixed seed: same image, same points.
+  - **Horizon:** through the two best level points (not the verticals' point: one above or below
+    the image), or through a single one square to the verticals; refused if steeper than 30°.
+    But if a level edge spans 30% of the width (a sea or plain horizon) and every level point
+    still fits at least 60% as well when moved onto it, that edge is the horizon and the level
+    points are moved onto it (searched along it in 0.1° steps out to infinity, in order, each
+    claiming its lines). In a building photo the level points' sharp positions fail that test,
+    so a long frontal edge can't take over.
+  - **Speed:** about 0.2–0.5 s for a 1–2 MP photo (up to ~1 s with the horizon search), in the
+    background; a new image, render or detection option cancels it.
+  - **Code:** `image.analysis.VanishingPoints`; `ui.image.PerspectiveOptions`,
+    `PerspectiveControls`, `PerspectiveGuides` (painting, Liang–Barsky clipping),
+    `ImageCanvas.setPerspective`, `ImagePanel.refreshPerspective`; glyph `PERSPECTIVE`.
+  - **Tests:** `VanishingPointsTest` (6: one-point, two-point with verticals and horizon, sea
+    horizon with a point off the image, blank, cancel, eigenvector), `PerspectiveGuidesTest` (3).
+  - **Not yet run by hand** in the app.
 
 ## M10 — Polish and acceptance
 

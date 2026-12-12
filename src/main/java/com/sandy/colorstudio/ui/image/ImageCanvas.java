@@ -56,6 +56,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
     private BufferedImage overlayCache ;  // the last overlay drawn, and where
     private String        overlayCacheKey ;
     private GridOptions   grid ;         // drawn over the image; null for none
+    private PerspectiveGuides.View perspective ;   // vanishing points and guides drawn over the image; null for none
     private Region        selection ;    // outlined over the image (file pixels); null for none
     private int           originX, originY ;   // the file pixel shown at the image's (0, 0): the crop's corner
     private double        zoom = 1 ;
@@ -241,6 +242,13 @@ public class ImageCanvas extends JComponent implements Scrollable {
     public void setGrid( GridOptions g ) {
         if( java.util.Objects.equals( grid, g ) ) return ;
         grid = g ;
+        repaint() ;
+    }
+
+    /** Perspective guides to draw over the image (not part of it, so never saved); null for none. */
+    public void setPerspective( PerspectiveGuides.View v ) {
+        if( java.util.Objects.equals( perspective, v ) ) return ;
+        perspective = v ;
         repaint() ;
     }
 
@@ -474,6 +482,10 @@ public class ImageCanvas extends JComponent implements Scrollable {
         }
         paintOverlay( g, w, h ) ;
         paintGrid( g, w, h ) ;
+        if( perspective != null && perspective.result() != null
+            && perspective.result().width() == doc.width() && perspective.result().height() == doc.height() ) {
+            PerspectiveGuides.paint( g, perspective, zoom, w, h ) ;
+        }
         paintSelection( g ) ;
         paintSample( g ) ;
         if( tool != null ) tool.paint( this, g ) ;

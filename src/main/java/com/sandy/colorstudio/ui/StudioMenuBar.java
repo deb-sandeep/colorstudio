@@ -19,6 +19,7 @@ public class StudioMenuBar extends JMenuBar {
     public StudioMenuBar( StudioActions actions, JMenu imageMenu, JMenu autosaveMenu ) {
 
         JMenu file = new JMenu( "File" ) ;
+        file.add( actions.get( Id.NEW_SESSION ) ) ;
         file.add( actions.get( Id.OPEN_SESSION ) ) ;
         file.add( actions.get( Id.SAVE_SESSION ) ) ;
         file.add( actions.get( Id.SAVE_SESSION_AS ) ) ;

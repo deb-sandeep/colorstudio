@@ -115,13 +115,16 @@ public class ImagePanel extends SectionPanel {
     private final LineSketchControls  sketchBar ; // on/off and the detail are in the model's ImageState
     private       GridOptions    gridOptions ;   // app preferences; whether the grid shows is in the model's ImageState
     private final GridControls   gridControls ;  // the Grid section of the tool control panel, while the grid is on
+    private       PerspectiveOptions  perspectiveOptions ;    // app preferences
+    private final PerspectiveControls perspectiveControls ;   // the Perspective section, while the guides are on
+    private       boolean             perspectiveOn ;         // a view, like the grid; not saved
 
 
     private final Action openAction, closeAction, valueAction ;
     private final Action saveAction, saveAsAction, exportAction, extractAction ;
     private final Action zoomInAction, zoomOutAction, fitAction ;
     private final Action panAction, zoomToolAction, pickAction, studyAction, gridAction, gridOptionsAction ;
-    private final Action cropAction, cropOptionsAction, sketchAction ;
+    private final Action cropAction, cropOptionsAction, sketchAction, perspectiveAction ;
     private final Action regionToolAction, selectToolAction ;
     private final Action applyBlurAction, applyPixelateAction, clearSelectionAction, resetOpsAction ;
     private final Action imageUndoAction, imageRedoAction, imageUndoAllAction ;
@@ -139,6 +142,12 @@ public class ImagePanel extends SectionPanel {
     private String                            studyWorkerKey ;   // what studyWorker is making
     private SwingWorker<Void, Void>           saver ;
     private SwingWorker<ImageDocument, Void>  renderer ;        // applying the operations in the background
+    private SwingWorker<com.sandy.colorstudio.image.analysis.VanishingPoints.Result, Void> perspectiveWorker ;
+    private ImageDocument                     perspectiveWorkerDoc ;   // what perspectiveWorker is looking at, and with what
+    private PerspectiveOptions                perspectiveWorkerFor ;
+    private com.sandy.colorstudio.image.analysis.VanishingPoints.Result perspectiveResult ;   // the last points found, and where
+    private ImageDocument                     perspectiveResultDoc ;
+    private PerspectiveOptions                perspectiveResultFor ;
     private Pipeline                          rendering ;       // what renderer is making
 
     /** Zoom and centre to show once the image has loaded (from a session); zoom 0 = fit. */
@@ -155,6 +164,8 @@ public class ImagePanel extends SectionPanel {
         study = new ValueStudyControls( prefs, this::studyLevelsChosen ) ;
         gridOptions = GridOptions.load( prefs ) ;
         gridControls = new GridControls( gridOptions, this::gridOptionsChanged ) ;
+        perspectiveOptions  = PerspectiveOptions.load( prefs ) ;
+        perspectiveControls = new PerspectiveControls( perspectiveOptions, this::perspectiveOptionsChanged, this::refreshPerspective ) ;
         sketchBar   = new LineSketchControls( prefs, this::sketchDetailChosen, this::refreshShown ) ;
         cropRatios  = CropRatios.load( prefs ) ;
         crop = new CropTool( new CropTool.Host() {
@@ -228,6 +239,12 @@ public class ImagePanel extends SectionPanel {
                                  "Draw evenly spaced lines over the image, for transferring a drawing; "
                                  + "set its columns, rows and colour in the tool panel. Not saved into the image", this::toggleGrid ) ;
         gridOptionsAction = action( "Grid options…", null, "Show the grid and its settings (columns, rows, colour) in the tool panel", this::editGridOptions ) ;
+        perspectiveAction = action( "Perspective guides", KeyStroke.getKeyStroke( KeyEvent.VK_P, menu | InputEvent.SHIFT_DOWN_MASK ),
+                                    "Find the image's vanishing points and draw guide lines running to them, with the horizon; "
+                                    + "set how many points and guides in the tool panel. Not saved into the image",
+                                    this::togglePerspective ) ;
+        perspectiveAction.putValue( Action.SELECTED_KEY, false ) ;
+        Icons.withIcon( perspectiveAction, Glyph.PERSPECTIVE ) ;
         studyAction.putValue( Action.SELECTED_KEY, false ) ;
         gridAction .putValue( Action.SELECTED_KEY, false ) ;
         valueAction.putValue( Action.SELECTED_KEY, false ) ;
@@ -338,6 +355,7 @@ public class ImagePanel extends SectionPanel {
         m.add( new JCheckBoxMenuItem( sketchAction ) ) ;
         m.add( new JCheckBoxMenuItem( gridAction ) ) ;
         m.add( gridOptionsAction ) ;
+        m.add( new JCheckBoxMenuItem( perspectiveAction ) ) ;
         m.add( cropOptionsAction ) ;
         m.addSeparator() ;
         m.add( applyBlurAction ) ;
@@ -404,6 +422,8 @@ public class ImagePanel extends SectionPanel {
         gridAction   .setEnabled( has ) ;
         gridAction   .putValue( Action.SELECTED_KEY, has && state.grid() ) ;
         canvas.setGrid( has && state.grid() ? gridOptions : null ) ;
+        perspectiveAction.setEnabled( doc != null ) ;
+        perspectiveAction.putValue( Action.SELECTED_KEY, doc != null && perspectiveOn ) ;
         updateOptionsBars() ;
         updateSaveActions() ;
         valueAction  .setEnabled( has ) ;
@@ -426,10 +446,12 @@ public class ImagePanel extends SectionPanel {
             setSubtitle( "" ) ;
             zoomLabel.setText( "—" ) ;
             cards.show( body, CARD_EMPTY ) ;
+            refreshPerspective() ;
             return ;
         }
         if( doc == null ) {
             setSubtitle( state.path().getName() ) ;
+            refreshPerspective() ;
             load( state.path() ) ;
             return ;
         }
@@ -444,6 +466,7 @@ public class ImagePanel extends SectionPanel {
             updateSaveActions() ;
             cards.show( body, CARD_IMAGE ) ;
             refreshOutline() ;
+            refreshPerspective() ;
             return ;
         }
         setSubtitle( String.format( Locale.ROOT, "%s · %d × %d px%s", doc.source().getName(), doc.width(), doc.height(),
@@ -457,6 +480,7 @@ public class ImagePanel extends SectionPanel {
         cards.show( body, CARD_IMAGE ) ;
         applyPendingView() ;
         refreshOutline() ;
+        refreshPerspective() ;
     }
 
     /** Shows what the image should look like now (after a tool, a setting or a background render changed it). */
@@ -782,6 +806,8 @@ public class ImagePanel extends SectionPanel {
         rail.add( railButton( sketchAction ) ) ;
         rail.add( Box.createVerticalStrut( 4 ) ) ;
         rail.add( railButton( gridAction ) ) ;
+        rail.add( Box.createVerticalStrut( 4 ) ) ;
+        rail.add( railButton( perspectiveAction ) ) ;
         rail.add( Box.createVerticalGlue() ) ;
 
         scroll.setBorder( BorderFactory.createEmptyBorder() ) ;
@@ -823,6 +849,7 @@ public class ImagePanel extends SectionPanel {
         if( "Pick".equals( name ) ) return Glyph.EYEDROPPER ;
         if( "Value study".equals( name ) ) return Glyph.VALUE_STUDY ;
         if( "Grid".equals( name ) ) return Glyph.GRID ;
+        if( "Perspective guides".equals( name ) ) return Glyph.PERSPECTIVE ;
         if( "Crop".equals( name ) ) return Glyph.CROP ;
         if( "Line sketch".equals( name ) ) return Glyph.SKETCH ;
         if( "Blur / pixelate region".equals( name ) ) return Glyph.BLUR_REGION ;
@@ -945,6 +972,91 @@ public class ImagePanel extends SectionPanel {
         if( !cropping() && model.getImageState().map( ImageState::grid ).orElse( false ) ) canvas.setGrid( o ) ;
     }
 
+    // ---------------- Perspective guides ----------------
+
+    private void togglePerspective() {
+        if( model.getImageDocument().isEmpty() ) return ;
+        perspectiveOn = !perspectiveOn ;
+        perspectiveAction.putValue( Action.SELECTED_KEY, perspectiveOn ) ;
+        if( perspectiveOn ) controlPanel.reopen( "perspective" ) ;
+        updateOptionsBars() ;
+        refreshPerspective() ;
+    }
+
+    /** The Perspective section changed its options: kept, and shown (looking for the points again if need be). */
+    private void perspectiveOptionsChanged( PerspectiveOptions o ) {
+        perspectiveOptions = o ;
+        o.save( prefs ) ;
+        refreshPerspective() ;
+    }
+
+    /**
+     * Brings the guides on the image in step: none while they are off,
+     * while cropping or with no image; the points found for this image and
+     * these options if there are some; else looks for them in the
+     * background (a newer image or option cancels the search).
+     */
+    private void refreshPerspective() {
+        ImageDocument doc = model.getImageDocument().orElse( null ) ;
+        if( !perspectiveOn || doc == null || cropping() || canvas.getDocument() != doc ) {
+            canvas.setPerspective( null ) ;
+            if( !perspectiveOn || doc == null ) cancelPerspective() ;
+            return ;
+        }
+        PerspectiveOptions o = perspectiveOptions ;
+        if( perspectiveResult != null && perspectiveResultDoc == doc && o.sameDetection( perspectiveResultFor ) ) {
+            canvas.setPerspective( new PerspectiveGuides.View( perspectiveResult, o, perspectiveControls.hidden() ) ) ;
+            return ;
+        }
+        canvas.setPerspective( null ) ;
+        if( perspectiveWorker != null && perspectiveWorkerDoc == doc && o.sameDetection( perspectiveWorkerFor ) ) return ;
+        cancelPerspective() ;
+        perspectiveControls.showWorking() ;
+        perspectiveWorkerDoc = doc ;
+        perspectiveWorkerFor = o ;
+        SwingWorker<com.sandy.colorstudio.image.analysis.VanishingPoints.Result, Void> w = new SwingWorker<>() {
+            @Override
+            protected com.sandy.colorstudio.image.analysis.VanishingPoints.Result doInBackground() {
+                return com.sandy.colorstudio.image.analysis.VanishingPoints.detect(
+                        doc.original(), o.maxPoints(), o.minLengthPct(), this::isCancelled ) ;
+            }
+
+            @Override
+            protected void done() {
+                if( perspectiveWorker != this ) return ;
+                perspectiveWorker = null ;
+                if( isCancelled() ) return ;
+                try {
+                    var r = get() ;
+                    if( r == null ) return ;
+                    perspectiveResult    = r ;
+                    perspectiveResultDoc = doc ;
+                    perspectiveResultFor = o ;
+                    perspectiveControls.showResult( r ) ;
+                    int n = r.points().size() ;
+                    String msg = n == 0 ? "No vanishing points found"
+                                        : "Found " + n + ( n == 1 ? " vanishing point" : " vanishing points" ) ;
+                    statusListeners.forEach( l -> l.accept( msg ) ) ;
+                }
+                catch( Exception e ) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
+                    perspectiveControls.showResult( null ) ;
+                    statusListeners.forEach( l -> l.accept( "Could not find vanishing points: " + cause.getMessage() ) ) ;
+                }
+                refreshPerspective() ;
+            }
+        } ;
+        perspectiveWorker = w ;
+        w.execute() ;
+    }
+
+    private void cancelPerspective() {
+        if( perspectiveWorker != null ) perspectiveWorker.cancel( false ) ;
+        perspectiveWorker    = null ;
+        perspectiveWorkerDoc = null ;
+        perspectiveWorkerFor = null ;
+    }
+
     /** A detail was chosen in the line sketch's controls. */
     private void sketchDetailChosen() {
         if( sketchOn() ) model.setLineSketch( sketchBar.detail() ) ;
@@ -982,6 +1094,9 @@ public class ImagePanel extends SectionPanel {
         if( studyOn() ) sections.add( new ToolControlPanel.Section( "study", "Value study", Glyph.VALUE_STUDY, study.component() ) ) ;
         if( sketchOn() && !cropping() ) sections.add( new ToolControlPanel.Section( "sketch", "Line sketch", Glyph.SKETCH, sketchBar.component() ) ) ;
         if( gridOn() ) sections.add( new ToolControlPanel.Section( "grid", "Grid", Glyph.GRID, gridControls.component() ) ) ;
+        if( perspectiveOn && model.getImageDocument().isPresent() && !cropping() ) {
+            sections.add( new ToolControlPanel.Section( "perspective", "Perspective", Glyph.PERSPECTIVE, perspectiveControls.component() ) ) ;
+        }
         controlPanel.show( sections ) ;
     }
 
