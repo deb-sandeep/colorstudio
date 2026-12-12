@@ -51,6 +51,8 @@ public class ImageCanvas extends JComponent implements Scrollable {
     private BufferedImage shown ;        // the original or its value view
     private ImageSample   sample ;
     private byte[]        overlayMask ;   // image pixels to outline and dot (e.g. value-study groups); null for none
+    private com.sandy.colorstudio.image.filter.RegionOverlay.Style overlayStyle =
+            com.sandy.colorstudio.image.filter.RegionOverlay.Style.OUTLINE ;
     private BufferedImage overlayCache ;  // the last overlay drawn, and where
     private String        overlayCacheKey ;
     private GridOptions   grid ;         // drawn over the image; null for none
@@ -217,11 +219,19 @@ public class ImageCanvas extends JComponent implements Scrollable {
     /**
      * Areas to mark over the image (not part of it, so never saved): a mask
      * of the image's pixels, row by row, labelling each pixel's area (0 for
-     * none), drawn as a thin line round each
-     * area and sparse dots inside. Null for none.
+     * none), drawn in the {@link #setOverlayStyle overlay style}. Null for none.
      */
     public void setOverlayMask( byte[] mask ) {
         overlayMask     = mask ;
+        overlayCache    = null ;
+        overlayCacheKey = null ;
+        repaint() ;
+    }
+
+    /** How the overlay marks its areas: outlined and dotted, or with the rest muted to greys. */
+    public void setOverlayStyle( com.sandy.colorstudio.image.filter.RegionOverlay.Style style ) {
+        if( style == null || style == overlayStyle ) return ;
+        overlayStyle    = style ;
         overlayCache    = null ;
         overlayCacheKey = null ;
         repaint() ;
@@ -477,10 +487,10 @@ public class ImageCanvas extends JComponent implements Scrollable {
         Rectangle clip = g.getClipBounds() != null ? g.getClipBounds() : new Rectangle( 0, 0, w, h ) ;
         Rectangle r = clip.intersection( new Rectangle( 0, 0, w, h ) ) ;
         if( r.isEmpty() ) return ;
-        String key = System.identityHashCode( overlayMask ) + "/" + System.identityHashCode( shown ) + "/" + zoom + "/" + r ;
+        String key = System.identityHashCode( overlayMask ) + "/" + System.identityHashCode( shown ) + "/" + zoom + "/" + r + "/" + overlayStyle ;
         if( !key.equals( overlayCacheKey ) ) {
             overlayCache    = com.sandy.colorstudio.image.filter.RegionOverlay.render(
-                    overlayMask, shown, doc.width(), doc.height(), zoom, r.x, r.y, r.width, r.height ) ;
+                    overlayMask, shown, doc.width(), doc.height(), zoom, r.x, r.y, r.width, r.height, overlayStyle ) ;
             overlayCacheKey = key ;
         }
         g.drawImage( overlayCache, r.x, r.y, null ) ;

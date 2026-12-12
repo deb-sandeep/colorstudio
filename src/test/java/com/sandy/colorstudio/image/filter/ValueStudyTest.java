@@ -182,4 +182,27 @@ public class ValueStudyTest {
         // Still close to the colour under it, keeping its hue: bluish stays bluish
         assertTrue( ( onDark & 0xFF ) > ( ( onDark >> 16 ) & 0xFF ) ) ;
     }
+
+    @Test
+    public void theMuteStyleGreysOutEverythingButTheAreas() {
+        int w = 20, h = 20 ;
+        byte[] m = new byte[ w * h ] ;
+        for( int y = 5; y < 15; y++ ) for( int x = 5; x < 15; x++ ) m[ y * w + x ] = 1 ;
+        BufferedImage shown = new BufferedImage( w, h, BufferedImage.TYPE_INT_RGB ) ;
+        for( int y = 0; y < h; y++ ) for( int x = 0; x < w; x++ ) shown.setRGB( x, y, x < 10 ? 0x203040 : 0xC08040 ) ;
+
+        BufferedImage o = RegionOverlay.render( m, shown, w, h, 4, 0, 0, 80, 80, RegionOverlay.Style.MUTE ) ;
+        assertEquals( "the area is left clear, no line", 0, o.getRGB( 20, 40 ) ) ;
+        assertEquals( 0, o.getRGB( 39, 39 ) ) ;
+        int darkOut = o.getRGB( 4, 4 ), lightOut = o.getRGB( 76, 4 ) ;
+        assertEquals( "opaque", 0xFF000000, darkOut & 0xFF000000 ) ;
+        assertEquals( "grey", darkOut & 0xFF, ( darkOut >> 16 ) & 0xFF ) ;
+        assertTrue( "light", ValueView.lightness( darkOut ) >= RegionOverlay.MUTE_FLOOR - 0.01 ) ;
+        assertTrue( "keeps the order of values", ValueView.lightness( lightOut ) > ValueView.lightness( darkOut ) ) ;
+
+        // Drawing part of it gives the same pixels as that part of the whole
+        BufferedImage part = RegionOverlay.render( m, shown, w, h, 4, 30, 18, 25, 30, RegionOverlay.Style.MUTE ) ;
+        for( int y = 0; y < 30; y++ ) for( int x = 0; x < 25; x++ )
+            assertEquals( o.getRGB( 30 + x, 18 + y ), part.getRGB( x, y ) ) ;
+    }
 }

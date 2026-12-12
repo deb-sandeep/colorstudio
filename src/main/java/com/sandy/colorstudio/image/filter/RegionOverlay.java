@@ -4,7 +4,10 @@ import java.awt.image.BufferedImage ;
 
 /**
  * Draws a mask of image pixels (e.g. the chosen value-study groups) as an
- * overlay: a one-pixel line round each area and sparse dots inside. The mask
+ * overlay, in one of two {@link Style}s. {@link Style#OUTLINE}: a one-pixel
+ * line round each area and sparse dots inside. {@link Style#MUTE}: the areas
+ * are left as they are and everything else is covered in light greys, each
+ * keeping the order of the values under it, so the chosen areas stand out. The mask
  * labels each pixel's area (0 for none), so two areas that touch keep the
  * line between them. Each
  * dot is the colour under it, moved towards white on dark colours and
@@ -18,6 +21,17 @@ import java.awt.image.BufferedImage ;
  * grid in the zoomed image's coordinates, so they stay put when panning.
  */
 public final class RegionOverlay {
+
+    /** How the chosen areas are marked. */
+    public enum Style {
+        /** A line round each area and sparse dots inside. */
+        OUTLINE,
+        /** The rest of the image in light greys; the areas untouched. */
+        MUTE
+    }
+
+    /** Muted pixels take OKLab lightness MUTE_FLOOR + (1 − MUTE_FLOOR) × L: light, but still ordered by value. */
+    public static final double MUTE_FLOOR = 0.6 ;
 
     /** The line: a vivid magenta that shows on any colour. */
     public static final int LINE = 0xFFFF2BD6 ;
@@ -44,6 +58,13 @@ public final class RegionOverlay {
      */
     public static BufferedImage render( byte[] mask, BufferedImage shown, int w, int h, double zoom,
                                         int x0, int y0, int cw, int ch ) {
+        return render( mask, shown, w, h, zoom, x0, y0, cw, ch, Style.OUTLINE ) ;
+    }
+
+    /** As {@link #render(byte[], BufferedImage, int, int, double, int, int, int, int)}, in the given style. */
+    public static BufferedImage render( byte[] mask, BufferedImage shown, int w, int h, double zoom,
+                                        int x0, int y0, int cw, int ch, Style style ) {
+        if( style == Style.MUTE ) return renderMuted( mask, shown, w, h, zoom, x0, y0, cw, ch ) ;
         BufferedImage out = new BufferedImage( Math.max( 1, cw ), Math.max( 1, ch ), BufferedImage.TYPE_INT_ARGB ) ;
         if( cw <= 0 || ch <= 0 ) return out ;
         // Image column of each screen column, one either side; -1 when off the image
@@ -68,6 +89,39 @@ public final class RegionOverlay {
             out.setRGB( 0, j, cw, 1, px, 0, cw ) ;
         }
         return out ;
+    }
+
+    /** The MUTE style: pixels outside every area become light greys, the areas stay clear. */
+    private static BufferedImage renderMuted( byte[] mask, BufferedImage shown, int w, int h, double zoom,
+                                              int x0, int y0, int cw, int ch ) {
+        BufferedImage out = new BufferedImage( Math.max( 1, cw ), Math.max( 1, ch ), BufferedImage.TYPE_INT_ARGB ) ;
+        if( cw <= 0 || ch <= 0 ) return out ;
+        int[] col = new int[ cw ] ;
+        for( int i = 0; i < cw; i++ ) col[i] = imageCoord( x0 + i, zoom, w ) ;
+        int[] px = new int[ cw ] ;
+        int lastY = -2 ;
+        for( int j = 0; j < ch; j++ ) {
+            int iy = imageCoord( y0 + j, zoom, h ) ;
+            if( iy != lastY ) {   // when zoomed in, screen rows repeat an image row
+                int lastX = -2, lastPx = 0 ;
+                for( int i = 0; i < cw; i++ ) {
+                    int ix = col[i] ;
+                    if( ix != lastX ) {
+                        lastX  = ix ;
+                        lastPx = ix < 0 || iy < 0 || mask[ iy * w + ix ] != 0 ? 0 : muted( shown.getRGB( ix, iy ) ) ;
+                    }
+                    px[i] = lastPx ;
+                }
+                lastY = iy ;
+            }
+            out.setRGB( 0, j, cw, 1, px, 0, cw ) ;
+        }
+        return out ;
+    }
+
+    /** A muted pixel's colour: an opaque light grey, lighter where rgb is lighter. */
+    public static int muted( int rgb ) {
+        return 0xFF000000 | ValueView.grey( MUTE_FLOOR + ( 1 - MUTE_FLOOR ) * ValueView.lightness( rgb ) ) ;
     }
 
     /** A dot's colour on a pixel of colour rgb: a little lighter or darker, opaque. */

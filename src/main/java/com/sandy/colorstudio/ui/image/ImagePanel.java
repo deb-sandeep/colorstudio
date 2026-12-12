@@ -283,6 +283,8 @@ public class ImagePanel extends SectionPanel {
         canvas.setTransferHandler( getTransferHandler() ) ;
         canvas.addZoomListener( z -> zoomLabel.setText( Math.round( z * 100 ) + "%" ) ) ;
         study.setSelectionListener( this::refreshOutline ) ;
+        canvas.setOverlayStyle( study.highlightStyle() ) ;
+        study.setStyleListener( () -> canvas.setOverlayStyle( study.highlightStyle() ) ) ;
         scroll.getViewport().addComponentListener( new ComponentAdapter() {
             @Override
             public void componentResized( ComponentEvent e ) {
@@ -473,8 +475,9 @@ public class ImagePanel extends SectionPanel {
     private String                       outlineKey ;   // what the overlay shows, or is being made for
 
     /**
-     * Marks, over the image, where the chosen value-study swatches are: a
-     * thin line round each area and sparse dots inside. The mask is made in
+     * Marks, over the image, where the chosen value-study swatches are:
+     * outlined and dotted, or with the rest of the image muted to light
+     * greys, as the study's Highlight toggle says. The mask is made in
      * the background; the canvas draws it at screen resolution. Not part of
      * the image: Save and Export leave it out.
      */

@@ -1,6 +1,7 @@
 package com.sandy.colorstudio.ui.image;
 
 import com.formdev.flatlaf.FlatClientProperties ;
+import com.sandy.colorstudio.image.filter.RegionOverlay ;
 import com.sandy.colorstudio.image.filter.ValueStudy ;
 import com.sandy.colorstudio.ui.common.SwatchIcon ;
 
@@ -31,7 +32,9 @@ import java.util.prefs.Preferences ;
  *
  * It picks the number of groups and shows each group's colour and
  * share of the image. The swatches are toggles (any number at once): the
- * chosen groups are outlined on the image. Whether the study is on and its number of values are
+ * chosen groups are marked on the image, either outlined and dotted or by
+ * muting the rest of the image to light greys (the Highlight toggle, kept
+ * as an app preference). Whether the study is on and its number of values are
  * part of the session; the last number used is also remembered as an app
  * preference, for turning the study on in a new session.
  */
@@ -39,10 +42,13 @@ public class ValueStudyControls {
 
     public static final int MIN_LEVELS = 2, MAX_LEVELS = 9, DEFAULT_LEVELS = 3 ;
     private static final String PREF_LEVELS = "valueStudyLevels" ;
+    private static final String PREF_STYLE  = "valueStudyHighlight" ;
 
     private final Preferences prefs ;
     private final Runnable    onChange ;
     private int               levels ;
+    private RegionOverlay.Style style ;
+    private Runnable            onStyle = () -> {} ;
 
     private JPanel bar ;
     private JPanel swatches ;
@@ -61,6 +67,20 @@ public class ValueStudyControls {
         this.prefs    = prefs ;
         this.onChange = onChange ;
         this.levels   = Math.max( MIN_LEVELS, Math.min( MAX_LEVELS, prefs.getInt( PREF_LEVELS, DEFAULT_LEVELS ) ) ) ;
+        RegionOverlay.Style s ;
+        try { s = RegionOverlay.Style.valueOf( prefs.get( PREF_STYLE, RegionOverlay.Style.OUTLINE.name() ) ) ; }
+        catch( IllegalArgumentException e ) { s = RegionOverlay.Style.OUTLINE ; }
+        this.style = s ;
+    }
+
+    /** How the chosen groups are marked on the image. */
+    public RegionOverlay.Style highlightStyle() {
+        return style ;
+    }
+
+    /** Called on the EDT when the user changes how the chosen groups are marked. */
+    public void setStyleListener( Runnable l ) {
+        onStyle = l ;
     }
 
     /** How many value groups to split the image into. */
@@ -132,7 +152,7 @@ public class ValueStudyControls {
                 l.setHorizontalAlignment( SwingConstants.LEFT ) ;
                 l.setToolTipText( String.format( Locale.ROOT,
                         "<html><b>%s</b><br>Median colour #%06X · L %.2f<br>Lightness %.2f – %.2f · %.1f%% of the image"
-                        + "<br><i>Click to outline where it is on the image (several can be on)</i></html>",
+                        + "<br><i>Click to mark where it is on the image (several can be on)</i></html>",
                         names.get( i ), g.rgb() & 0xFFFFFF, g.lightness(), g.fromL(), g.toL(), g.share() * 100 ) ) ;
                 l.setSelected( selected.contains( i ) ) ;
                 l.addActionListener( e -> {
@@ -173,6 +193,22 @@ public class ValueStudyControls {
             buttons.add( b ) ;
             grid.add( b ) ;
         }
+        JPanel styles = new JPanel( new java.awt.GridLayout( 1, 0, 2, 2 ) ) ;
+        styles.setOpaque( false ) ;
+        ButtonGroup styleGroup = new ButtonGroup() ;
+        for( RegionOverlay.Style s : RegionOverlay.Style.values() ) {
+            JToggleButton b = new JToggleButton( s == RegionOverlay.Style.OUTLINE ? "Outline" : "Mute rest", s == style ) ;
+            b.putClientProperty( FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON ) ;
+            b.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
+            b.setFocusable( false ) ;
+            b.setMargin( new java.awt.Insets( 1, 5, 1, 5 ) ) ;
+            b.setToolTipText( s == RegionOverlay.Style.OUTLINE
+                    ? "Outline the chosen groups and dot their insides"
+                    : "Leave the chosen groups as they are and turn the rest of the image light grey" ) ;
+            b.addActionListener( e -> chooseStyle( s ) ) ;
+            styleGroup.add( b ) ;
+            styles.add( b ) ;
+        }
         swatches = new JPanel() ;
         swatches.setOpaque( false ) ;
         swatches.setLayout( new BoxLayout( swatches, BoxLayout.Y_AXIS ) ) ;
@@ -181,9 +217,21 @@ public class ValueStudyControls {
                 ToolControlPanel.gap( 4 ),
                 ToolControlPanel.fill( grid ),
                 ToolControlPanel.gap( 10 ),
-                ToolControlPanel.caption( "Groups, lightest first (click to outline)" ),
+                ToolControlPanel.small( "Highlight" ),
+                ToolControlPanel.gap( 4 ),
+                ToolControlPanel.fill( styles ),
+                ToolControlPanel.gap( 10 ),
+                ToolControlPanel.caption( "Groups, lightest first (click to mark)" ),
                 ToolControlPanel.gap( 4 ),
                 swatches ) ;
+    }
+
+    /** The user picked how the chosen groups are marked. */
+    private void chooseStyle( RegionOverlay.Style s ) {
+        if( s == style ) return ;
+        style = s ;
+        prefs.put( PREF_STYLE, s.name() ) ;
+        onStyle.run() ;
     }
 
     /** The user picked a number of values. */
