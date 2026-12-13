@@ -1,5 +1,6 @@
 package com.sandy.colorstudio.ui.theme;
 
+import com.sandy.colorstudio.ui.common.Prefs ;
 import com.formdev.flatlaf.FlatDarkLaf ;
 import com.formdev.flatlaf.FlatLaf ;
 import com.formdev.flatlaf.FlatLightLaf ;
@@ -56,12 +57,7 @@ public final class ThemeManager {
     }
 
     private Theme loadPreference() {
-        try {
-            return Theme.valueOf( prefs.get( PREF_KEY, Theme.LIGHT.name() ) ) ;
-        }
-        catch( IllegalArgumentException e ) {
-            return Theme.LIGHT ;
-        }
+        return Prefs.getEnum( prefs, PREF_KEY, Theme.LIGHT ) ;
     }
 
     private static void setupLaf( Theme theme ) {

@@ -3,7 +3,6 @@ package com.sandy.colorstudio.ui.wheel;
 import com.sandy.colorstudio.colorwheel.WheelGeometry ;
 import com.sandy.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.colorstudio.colorwheel.layers.Layer ;
-import com.sandy.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.colorstudio.model.StudioModel ;
 import com.sandy.colorstudio.model.Target ;
 import com.sandy.colorstudio.model.event.ModelEvent ;

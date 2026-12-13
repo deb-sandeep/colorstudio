@@ -21,9 +21,11 @@ import java.util.Set ;
  * point at infinity), the lines found that run to it with dashed traces
  * carrying them on to it, and a marker at the point (or, when it lies off
  * the image, an arrow at the image's edge pointing to it); then the
- * estimated horizon. Each point has its own colour. Every line has a faint
+ * estimated horizon. Each point has its own colour; a point the user has
+ * locked has a square marker (or an outlined arrow) and says so. Every line has a faint
  * dark halo so it shows on light and dark areas alike. Not part of the
- * image: Save and Export leave it out.
+ * image: Save leaves it out, and Export only draws it in with "Include
+ * guides" (see {@link ExportGuides}).
  */
 public final class PerspectiveGuides {
 
@@ -162,48 +164,93 @@ public final class PerspectiveGuides {
     private static void paintMarker( Graphics2D g, VanishingPoints.Point p, int index, double zoom, int w, int h ) {
         Color c = colour( index ) ;
         g.setFont( g.getFont().deriveFont( Font.BOLD, 11f ) ) ;
-        String name = String.valueOf( index + 1 ) ;
-        if( !p.atInfinity() ) {
-            double px = p.x() * zoom, py = p.y() * zoom ;
-            if( px >= 0 && py >= 0 && px <= w && py <= h ) {
-                double r = 7 ;
-                g.setStroke( new BasicStroke( 4f ) ) ;
-                g.setColor( HALO ) ;
-                g.draw( new Ellipse2D.Double( px - r, py - r, 2 * r, 2 * r ) ) ;
-                g.setStroke( new BasicStroke( 2f ) ) ;
-                g.setColor( c ) ;
-                g.draw( new Ellipse2D.Double( px - r, py - r, 2 * r, 2 * r ) ) ;
-                g.fill( new Ellipse2D.Double( px - 2, py - 2, 4, 4 ) ) ;
-                label( g, name, px + r + 3, py - r, c ) ;
-                return ;
-            }
-            // Off the image: an arrow at the nearest place on its edge (so at the point's height
-            // if it lies off to a side), pointing out to it
-            double inset = 14 ;
-            double tx = Math.max( inset, Math.min( w - inset, px ) ), ty = Math.max( inset, Math.min( h - inset, py ) ) ;
-            tip( g, tx, ty, px - tx, py - ty, name, c, w, h ) ;
+        String name = ( index + 1 ) + ( p.atInfinity() ? " ∞" : "" ) + ( p.locked() ? " · locked" : "" ) ;
+        double[] m = marker( p, zoom, w, h ) ;
+        if( m == null ) return ;
+        if( m[2] == 0 && m[3] == 0 ) {   // in the image: a ring, or a square when locked
+            double px = m[0], py = m[1], r = 7 ;
+            java.awt.Shape ring = p.locked() ? new java.awt.geom.Rectangle2D.Double( px - r, py - r, 2 * r, 2 * r )
+                                             : new Ellipse2D.Double( px - r, py - r, 2 * r, 2 * r ) ;
+            g.setStroke( new BasicStroke( 4f ) ) ;
+            g.setColor( HALO ) ;
+            g.draw( ring ) ;
+            g.setStroke( new BasicStroke( 2f ) ) ;
+            g.setColor( c ) ;
+            g.draw( ring ) ;
+            g.fill( new Ellipse2D.Double( px - 2, py - 2, 4, 4 ) ) ;
+            label( g, name, Math.min( px + r + 3, w - g.getFontMetrics().stringWidth( name ) - 2 ), Math.max( 12, py - r ), c ) ;
             return ;
         }
-        // At infinity: point the arrow up for the verticals, else to the right
+        tip( g, m[0], m[1], m[2], m[3], name, c, w, h, p.locked() ) ;
+    }
+
+    /**
+     * Where a point's marker is drawn, in canvas pixels: {x, y, 0, 0} for a
+     * ring at the point (in the image), or {x, y, ux, uy} for an arrow with
+     * its tip at (x, y) pointing in unit direction (ux, uy): for a point off
+     * the image, at the nearest place on its edge (so at the point's height
+     * if it lies off to a side); for a point at infinity, where a line from
+     * the centre in its direction (up for the verticals, else to the right)
+     * leaves the image. Null if there is nowhere to draw it.
+     */
+    static double[] marker( VanishingPoints.Point p, double zoom, int w, int h ) {
+        double inset = 14 ;
+        if( !p.atInfinity() ) {
+            double px = p.x() * zoom, py = p.y() * zoom ;
+            if( px >= 0 && py >= 0 && px <= w && py <= h ) return new double[]{ px, py, 0, 0 } ;
+            double tx = Math.max( inset, Math.min( w - inset, px ) ), ty = Math.max( inset, Math.min( h - inset, py ) ) ;
+            double len = Math.hypot( px - tx, py - ty ) ;
+            if( len == 0 ) return new double[]{ px, py, 0, 0 } ;
+            return new double[]{ tx, ty, ( px - tx ) / len, ( py - ty ) / len } ;
+        }
         double dx = p.x(), dy = p.y() ;
         boolean vertical = Math.abs( dy ) > Math.abs( dx ) ;
         if( vertical ? dy > 0 : dx < 0 ) { dx = -dx ; dy = -dy ; }
-        arrow( g, dx, dy, name + " ∞", c, w, h ) ;
-    }
-
-    /** An arrow just inside the image's edge, where a line from the centre in direction (dx, dy) leaves it. */
-    private static void arrow( Graphics2D g, double dx, double dy, String name, Color c, int w, int h ) {
         double len = Math.hypot( dx, dy ) ;
-        if( len == 0 ) return ;
-        double ux = dx / len, uy = dy / len, inset = 14 ;
+        if( len == 0 ) return null ;
+        double ux = dx / len, uy = dy / len ;
         double[] seg = clip( w / 2.0, h / 2.0, ux, uy, 0, Double.POSITIVE_INFINITY,
                              (int) Math.max( 1, w - 2 * inset ), (int) Math.max( 1, h - 2 * inset ), -inset ) ;
-        if( seg == null ) return ;
-        tip( g, seg[2], seg[3], ux, uy, name, c, w, h ) ;
+        return seg == null ? null : new double[]{ seg[2], seg[3], ux, uy } ;
     }
 
-    /** An arrow with its tip at (tx, ty), pointing in direction (dx, dy), labelled. */
-    private static void tip( Graphics2D g, double tx, double ty, double dx, double dy, String name, Color c, int w, int h ) {
+    /** How near (in canvas pixels) the pointer must be to a marker to grab it. */
+    static final double GRAB_RADIUS = 11 ;
+
+    /**
+     * The point whose marker is under (x, y) in canvas pixels (the one drawn
+     * on top if several), skipping hidden points; -1 for none.
+     */
+    public static int markerAt( View v, double zoom, int w, int h, double x, double y ) {
+        if( v == null || v.result() == null ) return -1 ;
+        List<VanishingPoints.Point> pts = v.result().points() ;
+        for( int i = pts.size() - 1; i >= 0; i-- ) {
+            if( v.hidden().contains( i ) ) continue ;
+            double[] m = marker( pts.get( i ), zoom, w, h ) ;
+            if( m == null ) continue ;
+            double mx = m[0] - m[2] * 6, my = m[1] - m[3] * 6 ;   // an arrow's middle, behind its tip
+            if( Math.hypot( x - mx, y - my ) <= GRAB_RADIUS ) return i ;
+        }
+        return -1 ;
+    }
+
+    /**
+     * Where a point goes when its marker is dragged from (sx, sy) to (nx, ny),
+     * in canvas pixels; as {x, y, w}, homogeneous in image pixels. A point
+     * (in the image or off it) moves with the pointer. A point at infinity
+     * turns to the direction from the image's centre to the pointer, which
+     * is where its arrow sits.
+     */
+    public static double[] dragTo( VanishingPoints.Point p, double sx, double sy, double nx, double ny, double zoom, int w, int h ) {
+        if( !p.atInfinity() ) return new double[]{ p.x() + ( nx - sx ) / zoom, p.y() + ( ny - sy ) / zoom, 1 } ;
+        double dx = nx - w / 2.0, dy = ny - h / 2.0, len = Math.hypot( dx, dy ) ;
+        if( len < 1 ) return new double[]{ p.x(), p.y(), 0 } ;
+        return new double[]{ dx / len, dy / len, 0 } ;
+    }
+
+    /** An arrow with its tip at (tx, ty), pointing in direction (dx, dy), labelled; outlined in white when locked. */
+    private static void tip( Graphics2D g, double tx, double ty, double dx, double dy, String name, Color c, int w, int h,
+                             boolean locked ) {
         double len = Math.hypot( dx, dy ) ;
         if( len == 0 ) return ;
         double ux = dx / len, uy = dy / len ;
@@ -218,6 +265,11 @@ public final class PerspectiveGuides {
         g.draw( tri ) ;
         g.setColor( c ) ;
         g.fill( tri ) ;
+        if( locked ) {
+            g.setStroke( new BasicStroke( 1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND ) ) ;
+            g.setColor( Color.WHITE ) ;
+            g.draw( tri ) ;
+        }
         int tw = g.getFontMetrics().stringWidth( name ) ;
         double lx = bx - ux * 6 - tw / 2.0, ly = by - uy * 6 + 4 ;
         lx = Math.max( 2, Math.min( w - tw - 2, lx - ux * 10 ) ) ;

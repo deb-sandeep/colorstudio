@@ -1,6 +1,8 @@
 package com.sandy.colorstudio.ui.image;
 
+import com.sandy.colorstudio.ui.common.Prefs ;
 import com.sandy.colorstudio.ui.common.Icons ;
+import com.sandy.colorstudio.ui.common.LatestTask ;
 import com.sandy.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.colorstudio.image.ImageDocument ;
@@ -17,6 +19,7 @@ import com.sandy.colorstudio.ui.image.tools.RegionTool ;
 import com.sandy.colorstudio.image.pipeline.ImageOp ;
 import com.sandy.colorstudio.image.pipeline.Pipeline ;
 import com.sandy.colorstudio.image.region.Region ;
+import com.sandy.colorstudio.image.filter.LineSketch ;
 import com.sandy.colorstudio.image.filter.ValueStudy ;
 import com.sandy.colorstudio.ui.image.tools.ZoomTool ;
 
@@ -28,6 +31,7 @@ import javax.swing.Box ;
 import javax.swing.BoxLayout ;
 import javax.swing.ButtonGroup ;
 import javax.swing.JButton ;
+import javax.swing.JCheckBox ;
 import javax.swing.JCheckBoxMenuItem ;
 import javax.swing.JComponent ;
 import javax.swing.JFileChooser ;
@@ -40,7 +44,6 @@ import javax.swing.JScrollPane ;
 import javax.swing.JToggleButton ;
 import javax.swing.KeyStroke ;
 import javax.swing.SwingConstants ;
-import javax.swing.SwingWorker ;
 import javax.swing.TransferHandler ;
 import javax.swing.UIManager ;
 import javax.swing.filechooser.FileNameExtensionFilter ;
@@ -58,7 +61,6 @@ import java.awt.event.InputEvent ;
 import java.awt.event.KeyEvent ;
 import java.awt.image.BufferedImage ;
 import java.io.File ;
-import java.io.IOException ;
 import java.util.ArrayList ;
 import java.util.List ;
 import java.util.Locale ;
@@ -82,13 +84,16 @@ import java.util.prefs.Preferences ;
  * crop rectangle over it; otherwise it shows the (logically) cropped image.
  * Loads images in the background, from Open image…, a dropped file or a
  * session. Save image, Save image as… and Export image… write the raster
- * being shown (the image, its value view or a value study).
+ * being shown (the image, its value view or a value study). The grid and
+ * perspective guides are an overlay, never saved; Export image… can draw
+ * them into its copy ("Include guides", offered while they show).
  *
  * Its commands also make up the Image menu ({@link #buildMenu()}).
  */
 public class ImagePanel extends SectionPanel {
 
-    private static final String PREF_LAST_DIR = "imageDir" ;
+    private static final String PREF_LAST_DIR       = "imageDir" ;
+    private static final String PREF_EXPORT_GUIDES  = "exportGuides" ;
 
     private static final String CARD_EMPTY   = "empty" ;
     private static final String CARD_LOADING = "loading" ;
@@ -115,9 +120,7 @@ public class ImagePanel extends SectionPanel {
     private final LineSketchControls  sketchBar ; // on/off and the detail are in the model's ImageState
     private       GridOptions    gridOptions ;   // app preferences; whether the grid shows is in the model's ImageState
     private final GridControls   gridControls ;  // the Grid section of the tool control panel, while the grid is on
-    private       PerspectiveOptions  perspectiveOptions ;    // app preferences
-    private final PerspectiveControls perspectiveControls ;   // the Perspective section, while the guides are on
-    private       boolean             perspectiveOn ;         // a view, like the grid; not saved
+    private final PerspectiveController perspective ;   // the guides, their options and the points found
 
 
     private final Action openAction, closeAction, valueAction ;
@@ -131,24 +134,17 @@ public class ImagePanel extends SectionPanel {
 
     private final List<Consumer<String>> statusListeners = new ArrayList<>() ;
 
-    private SwingWorker<ImageDocument, Void>  loader ;
-    private File                              loading ;
-    private SwingWorker<BufferedImage, Void>  valueWorker ;
-    private SwingWorker<ValueStudy, Void>     studyWorker ;
-    private SwingWorker<BufferedImage, Void>  sketchWorker ;
-    private String                            sketchWorkerKey ;   // what sketchWorker is making
-    private BufferedImage                     sketchComposite ;   // the last sketch drawn over a background, and from what
-    private String                            sketchCompositeKey ;
-    private String                            studyWorkerKey ;   // what studyWorker is making
-    private SwingWorker<Void, Void>           saver ;
-    private SwingWorker<ImageDocument, Void>  renderer ;        // applying the operations in the background
-    private SwingWorker<com.sandy.colorstudio.image.analysis.VanishingPoints.Result, Void> perspectiveWorker ;
-    private ImageDocument                     perspectiveWorkerDoc ;   // what perspectiveWorker is looking at, and with what
-    private PerspectiveOptions                perspectiveWorkerFor ;
-    private com.sandy.colorstudio.image.analysis.VanishingPoints.Result perspectiveResult ;   // the last points found, and where
-    private ImageDocument                     perspectiveResultDoc ;
-    private PerspectiveOptions                perspectiveResultFor ;
-    private Pipeline                          rendering ;       // what renderer is making
+    // Background jobs, each keyed by what it makes
+    private final LatestTask<ImageDocument> loadTask   = new LatestTask<>( true ) ;    // by file
+    private final LatestTask<ImageDocument> renderTask = new LatestTask<>( false ) ;   // applying the operations, by pipeline
+    private final LatestTask<BufferedImage> valueTask  = new LatestTask<>( false ) ;
+    private final LatestTask<ValueStudy>    studyTask  = new LatestTask<>( false ) ;
+    private final LatestTask<BufferedImage> sketchTask = new LatestTask<>( false ) ;
+    private final LatestTask<byte[]>        outlineTask = new LatestTask<>( true ) ;
+    private final LatestTask<Void>          saveTask   = new LatestTask<>( false ) ;
+    private BufferedImage                   sketchComposite ;   // the last sketch drawn over a background, and from what
+    private String                          sketchCompositeKey ;
+    private String                          outlineKey ;        // what the value-study overlay shows, or is being made for
 
     /** Zoom and centre to show once the image has loaded (from a session); zoom 0 = fit. */
     private double[] pendingView ;
@@ -164,8 +160,11 @@ public class ImagePanel extends SectionPanel {
         study = new ValueStudyControls( prefs, this::studyLevelsChosen ) ;
         gridOptions = GridOptions.load( prefs ) ;
         gridControls = new GridControls( gridOptions, this::gridOptionsChanged ) ;
-        perspectiveOptions  = PerspectiveOptions.load( prefs ) ;
-        perspectiveControls = new PerspectiveControls( perspectiveOptions, this::perspectiveOptionsChanged, this::refreshPerspective ) ;
+        perspective = new PerspectiveController( new PerspectiveController.Host() {
+            @Override public ImageDocument document()   { return model.getImageDocument().orElse( null ) ; }
+            @Override public boolean cropping()         { return ImagePanel.this.cropping() ; }
+            @Override public void status( String msg )  { ImagePanel.this.status( msg ) ; }
+        }, canvas, prefs ) ;
         sketchBar   = new LineSketchControls( prefs, this::sketchDetailChosen, this::refreshShown ) ;
         cropRatios  = CropRatios.load( prefs ) ;
         crop = new CropTool( new CropTool.Host() {
@@ -175,34 +174,27 @@ public class ImagePanel extends SectionPanel {
         }, cropRatios ) ;
         crop.setGrid( gridOptions ) ;
 
-        applyBlurAction     = action( "Blur", null, "Blur the selected region, or the whole image with none, by the σ set here",
+        applyBlurAction     = action( "Blur", Glyph.BLUR, null, "Blur the selected region, or the whole image with none, by the σ set here",
                                       this::applyBlur ) ;
-        applyPixelateAction = action( "Pixelate", null, "Pixelate the selected region, or the whole image with none, "
+        applyPixelateAction = action( "Pixelate", Glyph.PIXELATE, null, "Pixelate the selected region, or the whole image with none, "
                                       + "in blocks of the size set here", this::applyPixelate ) ;
-        clearSelectionAction = action( "Clear selection", null, "Select nothing: Blur and Pixelate then apply to the whole image",
+        clearSelectionAction = action( "Clear selection", Glyph.CLEAR_SELECTION, null, "Select nothing: Blur and Pixelate then apply to the whole image",
                                        () -> model.setImageSelection( null ) ) ;
-        resetOpsAction  = action( "Reset operations", null, "Take off every blur and pixelation (the crop stays; undoable)",
+        resetOpsAction  = action( "Reset operations", Glyph.RESET, null, "Take off every blur and pixelation (the crop stays; undoable)",
                                   model::resetImageOps ) ;
-        imageUndoAction = action( "Undo image operation", null, null, () -> {
+        imageUndoAction = action( "Undo image operation", Glyph.UNDO, null, null, () -> {
             model.setUndoTarget( StudioModel.UndoTarget.IMAGE ) ;
             model.getImageCommands().undo() ;
         } ) ;
-        imageRedoAction = action( "Redo image operation", null, null, () -> {
+        imageRedoAction = action( "Redo image operation", Glyph.REDO, null, null, () -> {
             model.setUndoTarget( StudioModel.UndoTarget.IMAGE ) ;
             model.getImageCommands().redo() ;
         } ) ;
-        Icons.withIcon( applyBlurAction,      Glyph.BLUR ) ;
-        Icons.withIcon( applyPixelateAction,  Glyph.PIXELATE ) ;
-        Icons.withIcon( clearSelectionAction, Glyph.CLEAR_SELECTION ) ;
-        Icons.withIcon( resetOpsAction,       Glyph.RESET ) ;
-        imageUndoAllAction = action( "Undo all image operations", null,
+        imageUndoAllAction = action( "Undo all image operations", Glyph.UNDO_ALL, null,
                                      "Undo every step on the image, back to how it was opened (Redo steps forward again)", () -> {
             model.setUndoTarget( StudioModel.UndoTarget.IMAGE ) ;
             while( model.getImageCommands().canUndo() ) model.getImageCommands().undo() ;
         } ) ;
-        Icons.withIcon( imageUndoAllAction,   Glyph.UNDO_ALL ) ;
-        Icons.withIcon( imageUndoAction,      Glyph.UNDO ) ;
-        Icons.withIcon( imageRedoAction,      Glyph.REDO ) ;
         opsBar = new OperationsControls( prefs, imageUndoAction, imageRedoAction, imageUndoAllAction,
                                     model::adjustBlur, model::adjustPixelate ) ;
         RegionTool.Host regions = this::regionDrawn ;
@@ -210,85 +202,65 @@ public class ImagePanel extends SectionPanel {
         selectTool   = new RegionTool( RegionTool.Kind.SELECT,  regions, opsBar::component ) ;
 
         int menu = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
-        openAction    = action( "Open image…",  KeyStroke.getKeyStroke( KeyEvent.VK_I, menu | InputEvent.SHIFT_DOWN_MASK ),
+        openAction    = action( "Open image…", Glyph.OPEN_IMAGE, KeyStroke.getKeyStroke( KeyEvent.VK_I, menu | InputEvent.SHIFT_DOWN_MASK ),
                                 "Open a reference photo (or drop an image file on this panel)", this::chooseImage ) ;
-        closeAction   = action( "Close image",  null, "Take the image out of the session", model::clearImage ) ;
-        saveAction    = action( "Save image",   null, "Write the image as shown (e.g. the value study) over its file", this::saveImage ) ;
-        saveAsAction  = action( "Save image as…", null, "Write the image as shown to a new file and use that file from now on", this::saveImageAs ) ;
-        exportAction  = action( "Export image…", null, "Write a copy of the image as shown; the image in use doesn't change", this::exportImage ) ;
-        extractAction = action( "Extract palette…", null,
+        closeAction   = action( "Close image", Glyph.CLOSE, null, "Take the image out of the session", model::clearImage ) ;
+        saveAction    = action( "Save image", Glyph.SAVE, null, "Write the image as shown (e.g. the value study) over its file", this::saveImage ) ;
+        saveAsAction  = action( "Save image as…", Glyph.SAVE_AS, null, "Write the image as shown to a new file and use that file from now on", this::saveImageAs ) ;
+        exportAction  = action( "Export image…", Glyph.EXPORT, null, "Write a copy of the image as shown; the image in use doesn't change", this::exportImage ) ;
+        extractAction = action( "Extract palette…", Glyph.EXTRACT_PALETTE, null,
                                 "Find the supply paints that best mix the image's main colours, then add them to "
                                 + "the active palette or another open one, or open a new palette with them", this::extractPalette ) ;
-        valueAction   = action( "Value view",   null, "Show the image in greys of the same lightness; samples keep their colour",
+        valueAction   = action( "Value view", Glyph.VALUE, null, "Show the image in greys of the same lightness; samples keep their colour",
                                 () -> model.setValueView( !model.getImageState().map( ImageState::valueView ).orElse( false ) ) ) ;
-        zoomInAction  = action( "Zoom in",      KeyStroke.getKeyStroke( KeyEvent.VK_EQUALS, menu ), null, () -> canvas.zoomStep( +1 ) ) ;
-        zoomOutAction = action( "Zoom out",     KeyStroke.getKeyStroke( KeyEvent.VK_MINUS, menu ),  null, () -> canvas.zoomStep( -1 ) ) ;
-        fitAction     = action( "Fit",          KeyStroke.getKeyStroke( KeyEvent.VK_0, menu ),      "Fit the whole image in the view", canvas::fitToView ) ;
-        panAction      = toolAction( pan ) ;
-        zoomToolAction = toolAction( zoom ) ;
-        pickAction     = toolAction( pick ) ;
-        cropAction     = toolAction( crop ) ;
-        regionToolAction   = toolAction( regionTool ) ;
-        selectToolAction   = toolAction( selectTool ) ;
-        cropOptionsAction = action( "Crop options…", null, "Add, remove or reorder the crop tool's preset aspect ratios",
+        zoomInAction  = action( "Zoom in", Glyph.ZOOM_IN, KeyStroke.getKeyStroke( KeyEvent.VK_EQUALS, menu ), null, () -> canvas.zoomStep( +1 ) ) ;
+        zoomOutAction = action( "Zoom out", Glyph.ZOOM_OUT, KeyStroke.getKeyStroke( KeyEvent.VK_MINUS, menu ),  null, () -> canvas.zoomStep( -1 ) ) ;
+        fitAction     = action( "Fit", Glyph.FIT, KeyStroke.getKeyStroke( KeyEvent.VK_0, menu ),      "Fit the whole image in the view", canvas::fitToView ) ;
+        panAction      = toolAction( pan, Glyph.PAN ) ;
+        zoomToolAction = toolAction( zoom, Glyph.SEARCH ) ;
+        pickAction     = toolAction( pick, Glyph.EYEDROPPER ) ;
+        cropAction     = toolAction( crop, Glyph.CROP ) ;
+        regionToolAction   = toolAction( regionTool, Glyph.BLUR_REGION ) ;
+        selectToolAction   = toolAction( selectTool, Glyph.LASSO ) ;
+        cropOptionsAction = action( "Crop options…", null, null, "Add, remove or reorder the crop tool's preset aspect ratios",
                                     this::editCropRatios ) ;
-        studyAction    = action( "Value study", null,
+        studyAction    = action( "Value study", Glyph.VALUE_STUDY, null,
                                  "Show the image in a few values (dark, midtone, light…), each the median colour of its group; "
                                  + "works with any tool", () -> model.setValueStudy( studyOn() ? 0 : study.levels() ) ) ;
-        gridAction     = action( "Grid", KeyStroke.getKeyStroke( KeyEvent.VK_G, menu | InputEvent.SHIFT_DOWN_MASK ),
+        gridAction     = action( "Grid", Glyph.GRID, KeyStroke.getKeyStroke( KeyEvent.VK_G, menu | InputEvent.SHIFT_DOWN_MASK ),
                                  "Draw evenly spaced lines over the image, for transferring a drawing; "
                                  + "set its columns, rows and colour in the tool panel. Not saved into the image", this::toggleGrid ) ;
-        gridOptionsAction = action( "Grid options…", null, "Show the grid and its settings (columns, rows, colour) in the tool panel", this::editGridOptions ) ;
-        perspectiveAction = action( "Perspective guides", KeyStroke.getKeyStroke( KeyEvent.VK_P, menu | InputEvent.SHIFT_DOWN_MASK ),
+        gridOptionsAction = action( "Grid options…", null, null, "Show the grid and its settings (columns, rows, colour) in the tool panel", this::editGridOptions ) ;
+        perspectiveAction = action( "Perspective guides", Glyph.PERSPECTIVE, KeyStroke.getKeyStroke( KeyEvent.VK_P, menu | InputEvent.SHIFT_DOWN_MASK ),
                                     "Find the image's vanishing points and draw guide lines running to them, with the horizon; "
                                     + "set how many points and guides in the tool panel. Not saved into the image",
                                     this::togglePerspective ) ;
         perspectiveAction.putValue( Action.SELECTED_KEY, false ) ;
-        Icons.withIcon( perspectiveAction, Glyph.PERSPECTIVE ) ;
         studyAction.putValue( Action.SELECTED_KEY, false ) ;
         gridAction .putValue( Action.SELECTED_KEY, false ) ;
         valueAction.putValue( Action.SELECTED_KEY, false ) ;
-        sketchAction = action( "Line sketch", null,
+        sketchAction = action( "Line sketch", Glyph.SKETCH, null,
                                "Show the image as line art; set how much detail in the tool panel (low: only the big shapes). "
                                + "Works with any tool; Save and Export write it",
                                () -> model.setLineSketch( sketchOn() ? 0 : sketchBar.detail() ) ) ;
         sketchAction.putValue( Action.SELECTED_KEY, false ) ;
-        Icons.withIcon( sketchAction, Glyph.SKETCH ) ;
 
         // Header: zoom controls, then open / close
         zoomLabel.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
         zoomLabel.setPreferredSize( new Dimension( 44, zoomLabel.getPreferredSize().height ) ) ;
         zoomLabel.setHorizontalAlignment( SwingConstants.CENTER ) ;
-        Icons.withIcon( openAction,     Glyph.OPEN_IMAGE ) ;
-        Icons.withIcon( closeAction,    Glyph.CLOSE ) ;
-        Icons.withIcon( valueAction,    Glyph.VALUE ) ;
-        Icons.withIcon( zoomInAction,   Glyph.ZOOM_IN ) ;
-        Icons.withIcon( zoomOutAction,  Glyph.ZOOM_OUT ) ;
-        Icons.withIcon( fitAction,      Glyph.FIT ) ;
-        Icons.withIcon( panAction,      Glyph.PAN ) ;
-        Icons.withIcon( zoomToolAction, Glyph.SEARCH ) ;
-        Icons.withIcon( pickAction,     Glyph.EYEDROPPER ) ;
-        Icons.withIcon( cropAction,     Glyph.CROP ) ;
-        Icons.withIcon( regionToolAction,   Glyph.BLUR_REGION ) ;
-        Icons.withIcon( selectToolAction,   Glyph.LASSO ) ;
-        Icons.withIcon( studyAction,    Glyph.VALUE_STUDY ) ;
-        Icons.withIcon( gridAction,     Glyph.GRID ) ;
-        Icons.withIcon( saveAction,     Glyph.SAVE ) ;
-        Icons.withIcon( saveAsAction,   Glyph.SAVE_AS ) ;
-        Icons.withIcon( exportAction,   Glyph.EXPORT ) ;
-        Icons.withIcon( extractAction,  Glyph.EXTRACT_PALETTE ) ;
 
-        addHeaderControl( small( zoomOutAction, Glyph.ZOOM_OUT ) ) ;
+        addHeaderControl( small( zoomOutAction ) ) ;
         addHeaderControl( zoomLabel ) ;
-        addHeaderControl( small( zoomInAction, Glyph.ZOOM_IN ) ) ;
-        addHeaderControl( small( fitAction, Glyph.FIT ) ) ;
+        addHeaderControl( small( zoomInAction ) ) ;
+        addHeaderControl( small( fitAction ) ) ;
         addHeaderControl( new JLabel( " " ) ) ;
-        addHeaderControl( small( openAction, Glyph.OPEN_IMAGE ) ) ;
-        addHeaderControl( small( saveAction, Glyph.SAVE ) ) ;
-        addHeaderControl( small( saveAsAction, Glyph.SAVE_AS ) ) ;
-        addHeaderControl( small( exportAction, Glyph.EXPORT ) ) ;
-        addHeaderControl( small( extractAction, Glyph.EXTRACT_PALETTE ) ) ;
-        addHeaderControl( small( closeAction, Glyph.CLOSE ) ) ;
+        addHeaderControl( small( openAction ) ) ;
+        addHeaderControl( small( saveAction ) ) ;
+        addHeaderControl( small( saveAsAction ) ) ;
+        addHeaderControl( small( exportAction ) ) ;
+        addHeaderControl( small( extractAction ) ) ;
+        addHeaderControl( small( closeAction ) ) ;
 
         body.add( emptyCard(), CARD_EMPTY ) ;
         loadingLabel.setForeground( UIManager.getColor( "Label.disabledForeground" ) ) ;
@@ -375,6 +347,10 @@ public class ImagePanel extends SectionPanel {
         statusListeners.add( l ) ;
     }
 
+    private void status( String message ) {
+        statusListeners.forEach( l -> l.accept( message ) ) ;
+    }
+
     // ---------------- Session view (zoom and position) ----------------
 
     /** {zoom (0 = fitting), centre x, centre y} with the centre as fractions of the image; null with no image. */
@@ -405,25 +381,19 @@ public class ImagePanel extends SectionPanel {
         studyAction  .setEnabled( has ) ;
         studyAction  .putValue( Action.SELECTED_KEY, has && state.studyOn() ) ;
         if( has && state.studyOn() ) study.setLevels( state.valueStudy() ) ;
-        if( ( !has || !state.studyOn() ) && studyWorker != null ) {
-            studyWorker.cancel( false ) ;
-            studyWorker    = null ;
-            studyWorkerKey = null ;
-        }
+        if( !has || !state.studyOn() ) studyTask.cancel() ;
         sketchAction .setEnabled( has ) ;
         sketchAction .putValue( Action.SELECTED_KEY, has && state.sketchOn() ) ;
         if( has && state.sketchOn() ) sketchBar.setDetail( state.lineSketch() ) ;
-        if( ( !has || !state.sketchOn() ) && sketchWorker != null ) {
-            sketchWorker.cancel( false ) ;
-            sketchWorker    = null ;
-            sketchWorkerKey = null ;
+        if( ( !has || !state.sketchOn() ) && sketchTask.isRunning() ) {
+            sketchTask.cancel() ;
             sketchBar.setWorking( false ) ;
         }
         gridAction   .setEnabled( has ) ;
         gridAction   .putValue( Action.SELECTED_KEY, has && state.grid() ) ;
         canvas.setGrid( has && state.grid() ? gridOptions : null ) ;
         perspectiveAction.setEnabled( doc != null ) ;
-        perspectiveAction.putValue( Action.SELECTED_KEY, doc != null && perspectiveOn ) ;
+        perspectiveAction.putValue( Action.SELECTED_KEY, doc != null && perspective.isOn() ) ;
         updateOptionsBars() ;
         updateSaveActions() ;
         valueAction  .setEnabled( has ) ;
@@ -446,12 +416,12 @@ public class ImagePanel extends SectionPanel {
             setSubtitle( "" ) ;
             zoomLabel.setText( "—" ) ;
             cards.show( body, CARD_EMPTY ) ;
-            refreshPerspective() ;
+            perspective.refresh() ;
             return ;
         }
         if( doc == null ) {
             setSubtitle( state.path().getName() ) ;
-            refreshPerspective() ;
+            perspective.refresh() ;
             load( state.path() ) ;
             return ;
         }
@@ -466,7 +436,7 @@ public class ImagePanel extends SectionPanel {
             updateSaveActions() ;
             cards.show( body, CARD_IMAGE ) ;
             refreshOutline() ;
-            refreshPerspective() ;
+            perspective.refresh() ;
             return ;
         }
         setSubtitle( String.format( Locale.ROOT, "%s · %d × %d px%s", doc.source().getName(), doc.width(), doc.height(),
@@ -480,7 +450,7 @@ public class ImagePanel extends SectionPanel {
         cards.show( body, CARD_IMAGE ) ;
         applyPendingView() ;
         refreshOutline() ;
-        refreshPerspective() ;
+        perspective.refresh() ;
     }
 
     /** Shows what the image should look like now (after a tool, a setting or a background render changed it). */
@@ -495,9 +465,6 @@ public class ImagePanel extends SectionPanel {
 
     // ---------------- Value study outlines ----------------
 
-    private SwingWorker<byte[], Void> outliner ;
-    private String                       outlineKey ;   // what the overlay shows, or is being made for
-
     /**
      * Marks, over the image, where the chosen value-study swatches are:
      * outlined and dotted, or with the rest of the image muted to light
@@ -510,8 +477,7 @@ public class ImagePanel extends SectionPanel {
         ImageDocument doc   = model.getImageDocument().orElse( null ) ;
         java.util.Set<Integer> chosen = study.selectedGroups() ;
         if( state == null || doc == null || !state.studyOn() || chosen.isEmpty() || canvas.getDocument() != doc ) {
-            if( outliner != null ) outliner.cancel( true ) ;
-            outliner   = null ;
+            outlineTask.cancel() ;
             outlineKey = null ;
             canvas.setOverlayMask( null ) ;
             return ;
@@ -521,30 +487,10 @@ public class ImagePanel extends SectionPanel {
 
         String key = System.identityHashCode( vs ) + "/" + chosen ;
         if( key.equals( outlineKey ) ) return ;
-        if( outliner != null ) outliner.cancel( true ) ;
         outlineKey = key ;
-        SwingWorker<byte[], Void> w = new SwingWorker<>() {
-            @Override
-            protected byte[] doInBackground() {
-                return vs.mask( chosen, this::isCancelled ) ;
-            }
-
-            @Override
-            protected void done() {
-                if( outliner != this ) return ;
-                outliner = null ;
-                if( isCancelled() || !key.equals( outlineKey ) ) return ;
-                try {
-                    byte[] m = get() ;
-                    if( m != null ) canvas.setOverlayMask( m ) ;
-                }
-                catch( Exception ignored ) {
-                    // keep what is shown
-                }
-            }
-        } ;
-        outliner = w ;
-        w.execute() ;
+        outlineTask.start( key, cancelled -> vs.mask( chosen, cancelled ), m -> {
+            if( m != null ) canvas.setOverlayMask( m ) ;
+        } ) ;
     }
 
     /**
@@ -566,27 +512,11 @@ public class ImagePanel extends SectionPanel {
             study.showGroups( ready.groups() ) ;
             return ready.image() ;
         }
-        String key = System.identityHashCode( doc ) + "/" + levels + "/" + grey ;
-        if( studyWorker == null || !key.equals( studyWorkerKey ) ) {
-            if( studyWorker != null ) studyWorker.cancel( false ) ;
+        List<Object> key = List.of( doc, levels, grey ) ;
+        if( !studyTask.isRunning( key ) ) {
             study.showGroups( null ) ;
-            studyWorkerKey = key ;
-            studyWorker = new SwingWorker<>() {
-                @Override
-                protected ValueStudy doInBackground() {
-                    return doc.valueStudy( levels, grey, this::isCancelled ).orElse( null ) ;
-                }
-
-                @Override
-                protected void done() {
-                    if( studyWorker == this ) {
-                        studyWorker    = null ;
-                        studyWorkerKey = null ;
-                    }
-                    if( !isCancelled() ) refreshShown() ;
-                }
-            } ;
-            studyWorker.execute() ;
+            studyTask.start( key, cancelled -> doc.valueStudy( levels, grey, cancelled ).orElse( null ),
+                             vs -> refreshShown(), e -> refreshShown() ) ;
         }
         BufferedImage now = canvas.getDocument() == doc ? canvas.getShown() : null ;
         return now != null ? now : baseImage( state, doc ) ;
@@ -606,33 +536,20 @@ public class ImagePanel extends SectionPanel {
             BufferedImage back = underSketch( state, doc ) ;
             String key = System.identityHashCode( ready ) + "/" + System.identityHashCode( back ) + "/" + sketchBar.fade() ;
             if( !key.equals( sketchCompositeKey ) ) {
-                sketchComposite    = com.sandy.colorstudio.image.filter.LineSketch.overBackground( ready, back, sketchBar.fade() ) ;
+                sketchComposite    = LineSketch.overBackground( ready, back, sketchBar.fade() ) ;
                 sketchCompositeKey = key ;
             }
             return sketchComposite ;
         }
-        String key = System.identityHashCode( doc ) + "/" + detail + "/" + smoothness ;
-        if( sketchWorker == null || !key.equals( sketchWorkerKey ) ) {
-            if( sketchWorker != null ) sketchWorker.cancel( false ) ;
-            sketchWorkerKey = key ;
+        List<Object> key = List.of( doc, detail, smoothness ) ;
+        if( !sketchTask.isRunning( key ) ) {
             sketchBar.setWorking( true ) ;
-            sketchWorker = new SwingWorker<>() {
-                @Override
-                protected BufferedImage doInBackground() {
-                    return doc.lineSketch( detail, smoothness, this::isCancelled ).orElse( null ) ;
-                }
-
-                @Override
-                protected void done() {
-                    if( sketchWorker == this ) {
-                        sketchWorker    = null ;
-                        sketchWorkerKey = null ;
-                        sketchBar.setWorking( false ) ;
-                    }
-                    if( !isCancelled() ) refreshShown() ;
-                }
+            Runnable drawn = () -> {
+                sketchBar.setWorking( false ) ;
+                refreshShown() ;
             } ;
-            sketchWorker.execute() ;
+            sketchTask.start( key, cancelled -> doc.lineSketch( detail, smoothness, cancelled ).orElse( null ),
+                              img -> drawn.run(), e -> drawn.run() ) ;
         }
         BufferedImage now = canvas.getDocument() == doc ? canvas.getShown() : null ;
         return now != null ? now : doc.original() ;
@@ -658,20 +575,9 @@ public class ImagePanel extends SectionPanel {
         if( !state.valueView() ) return doc.original() ;
         BufferedImage v = doc.valueImageIfReady().orElse( null ) ;
         if( v != null ) return v ;
-        if( valueWorker == null ) {
-            valueWorker = new SwingWorker<>() {
-                @Override
-                protected BufferedImage doInBackground() {
-                    return doc.valueImage( this::isCancelled ).orElse( null ) ;
-                }
-
-                @Override
-                protected void done() {
-                    valueWorker = null ;
-                    refreshShown() ;
-                }
-            } ;
-            valueWorker.execute() ;
+        if( !valueTask.isRunning( doc ) ) {
+            valueTask.start( doc, cancelled -> doc.valueImage( cancelled ).orElse( null ),
+                             img -> refreshShown(), e -> refreshShown() ) ;
         }
         return doc.original() ;   // until the value view is ready
     }
@@ -679,45 +585,23 @@ public class ImagePanel extends SectionPanel {
     // ---------------- Loading ----------------
 
     private void load( File file ) {
-        if( loader != null && file.equals( loading ) ) return ;
+        if( loadTask.isRunning( file ) ) return ;
         cancelLoad() ;
         if( !file.isFile() ) {
             relink( file ) ;
             return ;
         }
-        loading = file ;
         loadingLabel.setText( "Loading " + file.getName() + "…" ) ;
         cards.show( body, CARD_LOADING ) ;
-        loader = new SwingWorker<>() {
-            @Override
-            protected ImageDocument doInBackground() throws IOException {
-                return ImageDocument.load( file ) ;
-            }
-
-            @Override
-            protected void done() {
-                if( loader != this ) return ;   // superseded
-                loader  = null ;
-                loading = null ;
-                if( isCancelled() ) return ;
-                try {
-                    model.imageLoaded( get() ) ;
-                }
-                catch( Exception e ) {
-                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
-                    JOptionPane.showMessageDialog( ImagePanel.this, "Could not open the image:\n" + cause.getMessage(),
-                                                   StudioFrame.APP_NAME, JOptionPane.ERROR_MESSAGE ) ;
-                    model.clearImage() ;
-                }
-            }
-        } ;
-        loader.execute() ;
+        loadTask.start( file, cancelled -> ImageDocument.load( file ), model::imageLoaded, e -> {
+            JOptionPane.showMessageDialog( this, "Could not open the image:\n" + e.getMessage(),
+                                           StudioFrame.APP_NAME, JOptionPane.ERROR_MESSAGE ) ;
+            model.clearImage() ;
+        } ) ;
     }
 
     private void cancelLoad() {
-        if( loader != null ) loader.cancel( true ) ;
-        loader  = null ;
-        loading = null ;
+        loadTask.cancel() ;
     }
 
     /** The image file is gone: offer to find it (keeping the sample and value view), or go on without it. */
@@ -757,13 +641,11 @@ public class ImagePanel extends SectionPanel {
     }
 
     private File lastDir() {
-        File dir = new File( prefs.get( PREF_LAST_DIR, System.getProperty( "user.home" ) ) ) ;
-        return dir.isDirectory() ? dir : new File( System.getProperty( "user.home" ) ) ;
+        return Prefs.lastDir( prefs, PREF_LAST_DIR ) ;
     }
 
     private void rememberDir( File f ) {
-        File dir = f.getAbsoluteFile().getParentFile() ;
-        if( dir != null ) prefs.put( PREF_LAST_DIR, dir.getPath() ) ;
+        Prefs.rememberDir( prefs, PREF_LAST_DIR, f ) ;
     }
 
     // ---------------- Building ----------------
@@ -830,7 +712,7 @@ public class ImagePanel extends SectionPanel {
     }
 
     private static JToggleButton railButton( Action a ) {
-        JToggleButton b = Icons.iconOnly( new JToggleButton( a ), glyphOf( a ) ) ;
+        JToggleButton b = Icons.iconOnly( new JToggleButton( a ), Icons.glyphOf( a ) ) ;
         b.setAlignmentX( Component.CENTER_ALIGNMENT ) ;
         Dimension d = new Dimension( 30, 30 ) ;
         b.setPreferredSize( d ) ;
@@ -838,27 +720,12 @@ public class ImagePanel extends SectionPanel {
         return b ;
     }
 
-    private static JButton small( Action a, Glyph g ) {
-        return Icons.iconOnly( new JButton( a ), g ) ;
+    private static JButton small( Action a ) {
+        return Icons.iconOnly( new JButton( a ), Icons.glyphOf( a ) ) ;
     }
 
-    private static Glyph glyphOf( Action a ) {
-        Object name = a.getValue( Action.NAME ) ;
-        if( "Pan".equals( name ) )  return Glyph.PAN ;
-        if( "Zoom".equals( name ) ) return Glyph.SEARCH ;
-        if( "Pick".equals( name ) ) return Glyph.EYEDROPPER ;
-        if( "Value study".equals( name ) ) return Glyph.VALUE_STUDY ;
-        if( "Grid".equals( name ) ) return Glyph.GRID ;
-        if( "Perspective guides".equals( name ) ) return Glyph.PERSPECTIVE ;
-        if( "Crop".equals( name ) ) return Glyph.CROP ;
-        if( "Line sketch".equals( name ) ) return Glyph.SKETCH ;
-        if( "Blur / pixelate region".equals( name ) ) return Glyph.BLUR_REGION ;
-        if( "Select region".equals( name ) ) return Glyph.LASSO ;
-        return Glyph.VALUE ;
-    }
-
-    private Action toolAction( CanvasTool tool ) {
-        Action a = action( tool.name(), null, tool.tooltip(), () -> selectTool( tool ) ) ;
+    private Action toolAction( CanvasTool tool, Glyph glyph ) {
+        Action a = action( tool.name(), glyph, null, tool.tooltip(), () -> selectTool( tool ) ) ;
         a.putValue( Action.SELECTED_KEY, false ) ;
         return a ;
     }
@@ -922,7 +789,7 @@ public class ImagePanel extends SectionPanel {
             model.setImageCrop( whole ? null : c ) ;
             selectTool( pick ) ;
             String msg = whole ? "Showing the whole image" : "Cropped to " + r.width + " × " + r.height + " px (the file is unchanged)" ;
-            statusListeners.forEach( l -> l.accept( msg ) ) ;
+            status( msg ) ;
             return ;
         }
         File file = full.source() ;
@@ -976,85 +843,11 @@ public class ImagePanel extends SectionPanel {
 
     private void togglePerspective() {
         if( model.getImageDocument().isEmpty() ) return ;
-        perspectiveOn = !perspectiveOn ;
-        perspectiveAction.putValue( Action.SELECTED_KEY, perspectiveOn ) ;
-        if( perspectiveOn ) controlPanel.reopen( "perspective" ) ;
+        boolean on = !perspective.isOn() ;
+        perspectiveAction.putValue( Action.SELECTED_KEY, on ) ;
+        if( on ) controlPanel.reopen( "perspective" ) ;
+        perspective.setOn( on ) ;
         updateOptionsBars() ;
-        refreshPerspective() ;
-    }
-
-    /** The Perspective section changed its options: kept, and shown (looking for the points again if need be). */
-    private void perspectiveOptionsChanged( PerspectiveOptions o ) {
-        perspectiveOptions = o ;
-        o.save( prefs ) ;
-        refreshPerspective() ;
-    }
-
-    /**
-     * Brings the guides on the image in step: none while they are off,
-     * while cropping or with no image; the points found for this image and
-     * these options if there are some; else looks for them in the
-     * background (a newer image or option cancels the search).
-     */
-    private void refreshPerspective() {
-        ImageDocument doc = model.getImageDocument().orElse( null ) ;
-        if( !perspectiveOn || doc == null || cropping() || canvas.getDocument() != doc ) {
-            canvas.setPerspective( null ) ;
-            if( !perspectiveOn || doc == null ) cancelPerspective() ;
-            return ;
-        }
-        PerspectiveOptions o = perspectiveOptions ;
-        if( perspectiveResult != null && perspectiveResultDoc == doc && o.sameDetection( perspectiveResultFor ) ) {
-            canvas.setPerspective( new PerspectiveGuides.View( perspectiveResult, o, perspectiveControls.hidden() ) ) ;
-            return ;
-        }
-        canvas.setPerspective( null ) ;
-        if( perspectiveWorker != null && perspectiveWorkerDoc == doc && o.sameDetection( perspectiveWorkerFor ) ) return ;
-        cancelPerspective() ;
-        perspectiveControls.showWorking() ;
-        perspectiveWorkerDoc = doc ;
-        perspectiveWorkerFor = o ;
-        SwingWorker<com.sandy.colorstudio.image.analysis.VanishingPoints.Result, Void> w = new SwingWorker<>() {
-            @Override
-            protected com.sandy.colorstudio.image.analysis.VanishingPoints.Result doInBackground() {
-                return com.sandy.colorstudio.image.analysis.VanishingPoints.detect(
-                        doc.original(), o.maxPoints(), o.minLengthPct(), this::isCancelled ) ;
-            }
-
-            @Override
-            protected void done() {
-                if( perspectiveWorker != this ) return ;
-                perspectiveWorker = null ;
-                if( isCancelled() ) return ;
-                try {
-                    var r = get() ;
-                    if( r == null ) return ;
-                    perspectiveResult    = r ;
-                    perspectiveResultDoc = doc ;
-                    perspectiveResultFor = o ;
-                    perspectiveControls.showResult( r ) ;
-                    int n = r.points().size() ;
-                    String msg = n == 0 ? "No vanishing points found"
-                                        : "Found " + n + ( n == 1 ? " vanishing point" : " vanishing points" ) ;
-                    statusListeners.forEach( l -> l.accept( msg ) ) ;
-                }
-                catch( Exception e ) {
-                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
-                    perspectiveControls.showResult( null ) ;
-                    statusListeners.forEach( l -> l.accept( "Could not find vanishing points: " + cause.getMessage() ) ) ;
-                }
-                refreshPerspective() ;
-            }
-        } ;
-        perspectiveWorker = w ;
-        w.execute() ;
-    }
-
-    private void cancelPerspective() {
-        if( perspectiveWorker != null ) perspectiveWorker.cancel( false ) ;
-        perspectiveWorker    = null ;
-        perspectiveWorkerDoc = null ;
-        perspectiveWorkerFor = null ;
     }
 
     /** A detail was chosen in the line sketch's controls. */
@@ -1094,8 +887,8 @@ public class ImagePanel extends SectionPanel {
         if( studyOn() ) sections.add( new ToolControlPanel.Section( "study", "Value study", Glyph.VALUE_STUDY, study.component() ) ) ;
         if( sketchOn() && !cropping() ) sections.add( new ToolControlPanel.Section( "sketch", "Line sketch", Glyph.SKETCH, sketchBar.component() ) ) ;
         if( gridOn() ) sections.add( new ToolControlPanel.Section( "grid", "Grid", Glyph.GRID, gridControls.component() ) ) ;
-        if( perspectiveOn && model.getImageDocument().isPresent() && !cropping() ) {
-            sections.add( new ToolControlPanel.Section( "perspective", "Perspective", Glyph.PERSPECTIVE, perspectiveControls.component() ) ) ;
+        if( perspective.isOn() && model.getImageDocument().isPresent() && !cropping() ) {
+            sections.add( new ToolControlPanel.Section( "perspective", "Perspective", Glyph.PERSPECTIVE, perspective.component() ) ) ;
         }
         controlPanel.show( sections ) ;
     }
@@ -1113,10 +906,10 @@ public class ImagePanel extends SectionPanel {
                 if( r == null ) break ;
                 if( opsBar.mode() == OperationsControls.Mode.BLUR ) {
                     if( opsBar.sigma() > 0 ) model.adjustBlur( opsBar.sigma() ) ;
-                    else statusListeners.forEach( l -> l.accept( "Selected; move the Blur slider to blur it" ) ) ;
+                    else status( "Selected; move the Blur slider to blur it" ) ;
                 }
                 else if( opsBar.block() > 1 ) model.adjustPixelate( opsBar.block() ) ;
-                else statusListeners.forEach( l -> l.accept( "Selected; move the Pixelate slider to pixelate it" ) ) ;
+                else status( "Selected; move the Pixelate slider to pixelate it" ) ;
                 break ;
             default:
                 model.setImageSelection( r ) ;
@@ -1165,38 +958,15 @@ public class ImagePanel extends SectionPanel {
         Pipeline      want = model.getPendingRender().orElse( null ) ;
         ImageDocument full = model.getFullImageDocument().orElse( null ) ;
         if( want == null || full == null ) {
-            if( renderer != null ) renderer.cancel( false ) ;
-            renderer  = null ;
-            rendering = null ;
+            renderTask.cancel() ;
             return ;
         }
-        if( renderer != null && want.equals( rendering ) ) return ;
-        if( renderer != null ) renderer.cancel( false ) ;
-        rendering = want ;
-        SwingWorker<ImageDocument, Void> w = new SwingWorker<>() {
-            @Override
-            protected ImageDocument doInBackground() {
-                return full.render( want, this::isCancelled ).orElse( null ) ;
-            }
-
-            @Override
-            protected void done() {
-                if( renderer != this ) return ;
-                renderer  = null ;
-                rendering = null ;
-                if( isCancelled() ) return ;
-                try {
-                    ImageDocument d = get() ;
-                    if( d != null && model.getFullImageDocument().orElse( null ) == full ) model.imageRendered( want, d ) ;
-                }
-                catch( Exception e ) {
-                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
-                    statusListeners.forEach( l -> l.accept( "Could not apply the image operations: " + cause.getMessage() ) ) ;
-                }
-            }
-        } ;
-        renderer = w ;
-        w.execute() ;
+        if( renderTask.isRunning( want ) ) return ;
+        renderTask.start( want, cancelled -> full.render( want, cancelled ).orElse( null ),
+                          d -> {
+                              if( d != null && model.getFullImageDocument().orElse( null ) == full ) model.imageRendered( want, d ) ;
+                          },
+                          e -> status( "Could not apply the image operations: " + e.getMessage() ) ) ;
     }
 
     // ---------------- Save, Save as, Export ----------------
@@ -1204,13 +974,13 @@ public class ImagePanel extends SectionPanel {
     private void extractPalette() {
         ImageDocument doc = model.getImageDocument().orElse( null ) ;
         if( doc == null ) return ;
-        ExtractPaletteDialog.show( this, model, doc, prefs, msg -> statusListeners.forEach( l -> l.accept( msg ) ) ) ;
+        ExtractPaletteDialog.show( this, model, doc, prefs, msg -> status( msg ) ) ;
     }
 
     private void updateSaveActions() {
         ImageDocument doc = model.getImageDocument().orElse( null ) ;
         extractAction.setEnabled( doc != null ) ;
-        boolean ready = doc != null && canvas.getDocument() == doc && canvas.getShown() != null && saver == null
+        boolean ready = doc != null && canvas.getDocument() == doc && canvas.getShown() != null && !saveTask.isRunning()
                         && model.getPendingRender().isEmpty() ;   // not while the operations are still being applied
         // Save needs something to save: the file already holds the original pixels
         boolean edited = model.getImageState().map( s -> !s.pipeline().isEmpty() ).orElse( false ) ;
@@ -1273,20 +1043,61 @@ public class ImagePanel extends SectionPanel {
         if( f != null ) write( canvas.getShown(), f, Pipeline.EMPTY ) ;
     }
 
-    /** Writes a copy of what is shown; the image in use stays as it is. */
+    /**
+     * Writes a copy of what is shown; the image in use stays as it is. While
+     * the grid or the perspective guides are showing, the file dialog offers
+     * Include guides (remembered), which draws them into the copy.
+     */
     private void exportImage() {
         ImageDocument doc = model.getImageDocument().orElse( null ) ;
-        if( doc == null || canvas.getShown() == null ) return ;
-        File f = chooseTarget( "Export image", doc ) ;
-        if( f != null ) write( canvas.getShown(), f, null ) ;
+        BufferedImage shown = canvas.getShown() ;
+        if( doc == null || shown == null ) return ;
+        GridOptions            grid   = canvas.getGrid() ;
+        PerspectiveGuides.View guides = canvas.getShownPerspective() ;
+        String what = ExportGuides.describe( grid, guides ) ;
+        JCheckBox include = null ;
+        if( what != null ) {
+            include = new JCheckBox( "Include guides", prefs.getBoolean( PREF_EXPORT_GUIDES, true ) ) ;
+            include.setToolTipText( "Draw the " + what + " into the exported copy, as they are shown" ) ;
+        }
+        File f = chooseTarget( "Export image", doc, include == null ? null : guidesAccessory( include, what ) ) ;
+        if( f == null ) return ;
+        boolean with = include != null && include.isSelected() ;
+        if( include != null ) prefs.putBoolean( PREF_EXPORT_GUIDES, with ) ;
+        if( !with ) {
+            write( shown, f, null ) ;
+            return ;
+        }
+        write( ExportGuides.compose( shown, grid, guides ), f, null, " with the " + what ) ;
+    }
+
+    /** The Include guides tick, with a line saying what it covers, for the side of the file dialog. */
+    private static JComponent guidesAccessory( JCheckBox include, String what ) {
+        JPanel p = new JPanel() ;
+        p.setLayout( new BoxLayout( p, BoxLayout.Y_AXIS ) ) ;
+        p.setBorder( BorderFactory.createEmptyBorder( 4, 10, 4, 4 ) ) ;
+        include.setAlignmentX( LEFT_ALIGNMENT ) ;
+        p.add( include ) ;
+        JLabel note = new JLabel( "<html>Draws the " + what + "<br>into the copy, as shown.<br>"
+                                  + "The image in use is unchanged.</html>" ) ;
+        note.putClientProperty( com.formdev.flatlaf.FlatClientProperties.STYLE_CLASS, "small" ) ;
+        note.setAlignmentX( LEFT_ALIGNMENT ) ;
+        p.add( note ) ;
+        return p ;
     }
 
     /** Asks for a file to write to (adding .png if no image type is given); null if cancelled. */
     private File chooseTarget( String title, ImageDocument doc ) {
+        return chooseTarget( title, doc, null ) ;
+    }
+
+    /** As {@link #chooseTarget(String, ImageDocument)}, with something (null for nothing) at the side of the dialog. */
+    private File chooseTarget( String title, ImageDocument doc, JComponent accessory ) {
         File src = doc.source() ;
         String base = src.getName().replaceFirst( "\\.[^.]*$", "" ) ;
         JFileChooser chooser = new JFileChooser( lastDir() ) ;
         chooser.setDialogTitle( title ) ;
+        if( accessory != null ) chooser.setAccessory( accessory ) ;
         chooser.setFileFilter( new FileNameExtensionFilter( "PNG, JPEG, BMP or GIF image", ImageDocument.WRITABLE.toArray( new String[0] ) ) ) ;
         chooser.setSelectedFile( new File( lastDir(), base + shownSuffix( doc ) + ".png" ) ) ;
         if( chooser.showSaveDialog( this ) != JFileChooser.APPROVE_OPTION ) return null ;
@@ -1308,42 +1119,33 @@ public class ImagePanel extends SectionPanel {
      * position); null just writes a copy.
      */
     private void write( BufferedImage raster, File file, Pipeline adopt ) {
-        if( saver != null ) return ;
-        saver = new SwingWorker<>() {
-            @Override
-            protected Void doInBackground() throws IOException {
-                ImageDocument.write( raster, file ) ;
-                return null ;
-            }
-
-            @Override
-            protected void done() {
-                saver = null ;
-                try {
-                    get() ;
-                }
-                catch( Exception e ) {
-                    updateSaveActions() ;
-                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
-                    JOptionPane.showMessageDialog( ImagePanel.this, "Could not save the image:\n" + cause.getMessage(),
-                                                   StudioFrame.APP_NAME, JOptionPane.ERROR_MESSAGE ) ;
-                    return ;
-                }
-                if( adopt != null && model.getImageState().isPresent() ) {
-                    double[] view = captureView() ;
-                    if( view != null ) pendingView = view ;
-                    model.replaceImage( ImageDocument.of( file, raster ), adopt ) ;
-                }
-                updateSaveActions() ;
-                String msg = ( adopt != null ? "Saved " : "Exported " ) + file.getName() ;
-                statusListeners.forEach( l -> l.accept( msg ) ) ;
-            }
-        } ;
-        updateSaveActions() ;
-        saver.execute() ;
+        write( raster, file, adopt, "" ) ;
     }
 
-    private static Action action( String name, KeyStroke key, String tip, Runnable run ) {
+    /** @param note added to the status message, e.g. " with the grid" */
+    private void write( BufferedImage raster, File file, Pipeline adopt, String note ) {
+        if( saveTask.isRunning() ) return ;
+        saveTask.start( null, cancelled -> {
+            ImageDocument.write( raster, file ) ;
+            return null ;
+        }, done -> {
+            if( adopt != null && model.getImageState().isPresent() ) {
+                double[] view = captureView() ;
+                if( view != null ) pendingView = view ;
+                model.replaceImage( ImageDocument.of( file, raster ), adopt ) ;
+            }
+            updateSaveActions() ;
+            status( ( adopt != null ? "Saved " : "Exported " ) + file.getName() + note ) ;
+        }, e -> {
+            updateSaveActions() ;
+            JOptionPane.showMessageDialog( this, "Could not save the image:\n" + e.getMessage(),
+                                           StudioFrame.APP_NAME, JOptionPane.ERROR_MESSAGE ) ;
+        } ) ;
+        updateSaveActions() ;
+    }
+
+    /** An action with this name, icon (null for none), shortcut (null for none) and tooltip (null for none). */
+    private static Action action( String name, Glyph glyph, KeyStroke key, String tip, Runnable run ) {
         Action a = new AbstractAction( name ) {
             @Override
             public void actionPerformed( ActionEvent e ) {
@@ -1352,6 +1154,7 @@ public class ImagePanel extends SectionPanel {
         } ;
         if( key != null ) a.putValue( Action.ACCELERATOR_KEY, key ) ;
         if( tip != null ) a.putValue( Action.SHORT_DESCRIPTION, tip ) ;
+        if( glyph != null ) Icons.withIcon( a, glyph ) ;
         return a ;
     }
 

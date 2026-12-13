@@ -16,12 +16,12 @@ import java.util.function.BooleanSupplier ;
  *       {@value #WORK_SIZE} px on its longer side, in greys, and its gradient
  *       taken (Sobel). Pixels whose edges point the same way are grown into
  *       thin regions, strongest edges first (the core of LSD, the Line
- *       Segment Detector); a region that is long, thin and well filled
+ *       Segment Detector; see {@link LineSegments}); a region that is long, thin and well filled
  *       becomes a segment along its main axis.</li>
  *   <li><b>Vanishing points.</b> Sequential RANSAC: two segments, picked
  *       with longer ones likelier, meet at a candidate point; it scores
- *       the length of every segment that points at it within
- *       {@value #ANGLE_TOLERANCE_DEG}°. The best candidate is refined by
+ *       the length of every segment that points at it within the
+ *       tolerance (2° by default). The best candidate is refined by
  *       least squares over its segments, those segments are taken out, and
  *       the search runs again for the next point.</li>
  * </ol>
@@ -29,6 +29,9 @@ import java.util.function.BooleanSupplier ;
  * Points are homogeneous, so a point "at infinity" (lines that stay parallel
  * in the picture, like the verticals of a building seen square on) is found
  * like any other. The horizon is estimated from the points found.
+ * {@link Settings} tune the search and say which kind of perspective to
+ * look for; {@link Lock}s keep points the user placed where they are, and
+ * the search finds the others around them.
  * Seeded from a fixed seed, so the same image always gives the same points.
  * A pure function of the pixels.
  */
@@ -39,19 +42,137 @@ public final class VanishingPoints {
     public static final int    MIN_POINTS = 1, MAX_POINTS = 4, DEFAULT_POINTS = 3 ;
     /** Shortest segment kept, in percent of the image's longer side. */
     public static final int    MIN_LENGTH_PCT = 1, MAX_LENGTH_PCT = 10, DEFAULT_LENGTH_PCT = 3 ;
-    public static final double ANGLE_TOLERANCE_DEG = 2.0 ;
+    /** How far a segment may point off a vanishing point and still count as running to it. */
+    public static final double MIN_TOLERANCE_DEG = 0.5, MAX_TOLERANCE_DEG = 6, ANGLE_TOLERANCE_DEG = 2.0 ;
+    /** Edge sensitivity, in percent: higher takes fainter edges as lines. */
+    public static final int    MIN_SENSITIVITY = 0, MAX_SENSITIVITY = 100, DEFAULT_SENSITIVITY = 80 ;
+    /** Segments a point needs. */
+    public static final int    MIN_SUPPORT_LINES = 3, MAX_SUPPORT_LINES = 20, DEFAULT_SUPPORT_LINES = 5 ;
+    /** Closer than this, as seen by the camera, two points are the same one. */
+    public static final int    MIN_SEPARATION_DEG = 4, MAX_SEPARATION_DEG = 30, DEFAULT_SEPARATION_DEG = 12 ;
 
-    private static final double TAU           = Math.toRadians( 22.5 ) ;  // how far an edge may turn and stay in a region
-    private static final double MIN_GRADIENT  = 20 ;     // Sobel magnitude (0–255 greys) below which a pixel isn't an edge
-    private static final double MIN_DENSITY   = 0.45 ;   // region pixels / its rectangle's area
-    private static final double MIN_ASPECT    = 4 ;      // length / width
-    private static final int    MIN_SUPPORT   = 5 ;      // segments a point needs
     private static final int    ITERATIONS    = 1500 ;
     private static final double INFINITY_DIST = 60 ;     // in half image sizes: farther than this is taken as at infinity
-    private static final double FOCAL         = 1.5 ;    // a typical lens's focal length, in half image sizes
     private static final double VISIBLE_HORIZON_SPAN = 0.3 ;   // of the image's width
     private static final double ON_HORIZON_FIT = 0.6 ;
-    private static final double MIN_SEPARATION = Math.toRadians( 12 ) ;   // closer than this, as seen by the camera, is the same point
+    private static final double STEEP_DEG     = 30 ;     // 3-point: lines within this of upright may run to the verticals' point
+    private static final double FRONTAL_DEG   = 3 ;      // 1-point: lines within this (or twice the tolerance) of level or upright are set aside
+
+    /**
+     * Which kind of perspective to look for.
+     * <ul>
+     *   <li>{@link #AUTO}: up to {@link Settings#maxPoints()} points, wherever the lines meet.</li>
+     *   <li>{@link #ONE}: one point. Lines that are level or upright in the picture belong to the
+     *       planes facing the viewer and are set aside; the horizon runs level through the point.</li>
+     *   <li>{@link #TWO}: two level points, with the verticals kept upright: their point is at
+     *       infinity, straight up.</li>
+     *   <li>{@link #THREE}: two level points and a verticals' point, found only among the steep
+     *       lines, so a stray level point can't take its place.</li>
+     * </ul>
+     */
+    public enum Type {
+        AUTO( "Auto" ), ONE( "1-point" ), TWO( "2-point" ), THREE( "3-point" ) ;
+
+        private final String label ;
+
+        Type( String label ) { this.label = label ; }
+
+        @Override public String toString() { return label ; }
+    }
+
+    /** The lens the picture was taken with, as a focal length in half image sizes: used to judge when two points are one. */
+    public enum Lens {
+        WIDE( "Wide angle", 0.8 ), NORMAL( "Normal", 1.5 ), TELE( "Telephoto", 3.0 ) ;
+
+        private final String label ;
+        private final double focal ;
+
+        Lens( String label, double focal ) {
+            this.label = label ;
+            this.focal = focal ;
+        }
+
+        public double focal() { return focal ; }
+
+        @Override public String toString() { return label ; }
+    }
+
+    /**
+     * How to look for the points.
+     *
+     * @param type            the kind of perspective
+     * @param maxPoints       for {@link Type#AUTO}: how many points to look for, {@value #MIN_POINTS}–{@value #MAX_POINTS}
+     * @param minLengthPct    the shortest segment used, in percent of the image's longer side
+     * @param toleranceDeg    how far a segment may point off a point and still run to it
+     * @param edgeSensitivity 0–100 %: higher takes fainter edges as lines
+     * @param minSupport      the segments a point needs
+     * @param separationDeg   closer than this, as seen by the camera, two points are one
+     * @param lens            the lens, for that judgement
+     */
+    public record Settings( Type type, int maxPoints, int minLengthPct, double toleranceDeg, int edgeSensitivity,
+                            int minSupport, int separationDeg, Lens lens ) {
+
+        public static final Settings DEFAULT = new Settings( Type.AUTO, DEFAULT_POINTS, DEFAULT_LENGTH_PCT, ANGLE_TOLERANCE_DEG,
+                                                             DEFAULT_SENSITIVITY, DEFAULT_SUPPORT_LINES, DEFAULT_SEPARATION_DEG,
+                                                             Lens.NORMAL ) ;
+
+        public Settings {
+            if( type == null ) type = Type.AUTO ;
+            if( lens == null ) lens = Lens.NORMAL ;
+            maxPoints       = clamp( maxPoints, MIN_POINTS, MAX_POINTS ) ;
+            minLengthPct    = clamp( minLengthPct, MIN_LENGTH_PCT, MAX_LENGTH_PCT ) ;
+            toleranceDeg    = Double.isNaN( toleranceDeg ) ? ANGLE_TOLERANCE_DEG
+                                                           : Math.max( MIN_TOLERANCE_DEG, Math.min( MAX_TOLERANCE_DEG, toleranceDeg ) ) ;
+            edgeSensitivity = clamp( edgeSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY ) ;
+            minSupport      = clamp( minSupport, MIN_SUPPORT_LINES, MAX_SUPPORT_LINES ) ;
+            separationDeg   = clamp( separationDeg, MIN_SEPARATION_DEG, MAX_SEPARATION_DEG ) ;
+        }
+
+        private static int clamp( int v, int lo, int hi ) {
+            return Math.max( lo, Math.min( hi, v ) ) ;
+        }
+
+        /** Sobel magnitude (0–255 greys) below which a pixel isn't an edge: 80 at 0 %, 5 at 100 % (20 by default). */
+        public double minGradient() {
+            return 5 + ( 100 - edgeSensitivity ) * 0.75 ;
+        }
+
+        /** True if these settings find the same segments as o (only the points can differ). */
+        public boolean sameSegments( Settings o ) {
+            return o != null && minLengthPct == o.minLengthPct && edgeSensitivity == o.edgeSensitivity ;
+        }
+
+        /** The fine-tuning values (tolerance, sensitivity, support, separation, lens) at their defaults, the rest kept. */
+        public Settings withDefaultTuning() {
+            return new Settings( type, maxPoints, minLengthPct, DEFAULT.toleranceDeg, DEFAULT.edgeSensitivity,
+                                 DEFAULT.minSupport, DEFAULT.separationDeg, DEFAULT.lens ) ;
+        }
+
+        public Settings withType( Type t )              { return new Settings( t, maxPoints, minLengthPct, toleranceDeg, edgeSensitivity, minSupport, separationDeg, lens ) ; }
+        public Settings withMaxPoints( int n )          { return new Settings( type, n, minLengthPct, toleranceDeg, edgeSensitivity, minSupport, separationDeg, lens ) ; }
+        public Settings withMinLengthPct( int p )       { return new Settings( type, maxPoints, p, toleranceDeg, edgeSensitivity, minSupport, separationDeg, lens ) ; }
+        public Settings withToleranceDeg( double d )    { return new Settings( type, maxPoints, minLengthPct, d, edgeSensitivity, minSupport, separationDeg, lens ) ; }
+        public Settings withEdgeSensitivity( int s )    { return new Settings( type, maxPoints, minLengthPct, toleranceDeg, s, minSupport, separationDeg, lens ) ; }
+        public Settings withMinSupport( int n )         { return new Settings( type, maxPoints, minLengthPct, toleranceDeg, edgeSensitivity, n, separationDeg, lens ) ; }
+        public Settings withSeparationDeg( int d )      { return new Settings( type, maxPoints, minLengthPct, toleranceDeg, edgeSensitivity, minSupport, d, lens ) ; }
+        public Settings withLens( Lens l )              { return new Settings( type, maxPoints, minLengthPct, toleranceDeg, edgeSensitivity, minSupport, separationDeg, l ) ; }
+
+        double tolerance()  { return Math.toRadians( toleranceDeg ) ; }
+        double separation() { return Math.toRadians( separationDeg ) ; }
+    }
+
+    /**
+     * A point the user has placed or kept, which a search leaves where it is
+     * and finds the others around. Homogeneous in image pixels, like
+     * {@link Point}.
+     *
+     * @param slot where it goes among the points found (its colour and number)
+     */
+    public record Lock( int slot, double x, double y, double w ) {
+        public static Lock of( int slot, Point p ) {
+            return new Lock( slot, p.x(), p.y(), p.w() ) ;
+        }
+    }
 
     /**
      * A straight edge found in the image, in image pixels.
@@ -69,9 +190,19 @@ public final class VanishingPoints {
      *
      * @param support  the total length of its segments, in image pixels
      * @param segments the segments that point at it, longest first
+     * @param locked   true if the user placed or kept it: a search leaves it where it is
      */
-    public record Point( double x, double y, double w, double support, List<Segment> segments ) {
+    public record Point( double x, double y, double w, double support, List<Segment> segments, boolean locked ) {
+
+        public Point( double x, double y, double w, double support, List<Segment> segments ) {
+            this( x, y, w, support, segments, false ) ;
+        }
+
         public boolean atInfinity() { return w == 0 ; }
+
+        public Point withLocked( boolean l ) {
+            return new Point( x, y, w, support, segments, l ) ;
+        }
 
         /** True for a finite point inside a width × height image. */
         public boolean inside( int width, int height ) {
@@ -92,6 +223,8 @@ public final class VanishingPoints {
     private VanishingPoints() {}
 
     /**
+     * With the default settings but for these two, and nothing locked.
+     *
      * @param maxPoints      how many points to look for, {@value #MIN_POINTS}–{@value #MAX_POINTS}
      *                       (fewer come back if the image doesn't have them)
      * @param minLengthPct   the shortest segment to use, in percent of the image's longer side
@@ -99,22 +232,112 @@ public final class VanishingPoints {
      */
     public static Result detect( BufferedImage src, int maxPoints, int minLengthPct, BooleanSupplier cancelled ) {
         if( maxPoints < MIN_POINTS || maxPoints > MAX_POINTS ) throw new IllegalArgumentException( "maxPoints: " + maxPoints ) ;
-        List<Segment> segments = segments( src, minLengthPct, cancelled ) ;
+        return detect( src, Settings.DEFAULT.withMaxPoints( maxPoints ).withMinLengthPct( minLengthPct ), List.of(), cancelled ) ;
+    }
+
+    /**
+     * @param locks points to keep where they are; the search finds the others around them
+     * @return what was found, or null if cancelled
+     */
+    public static Result detect( BufferedImage src, Settings s, List<Lock> locks, BooleanSupplier cancelled ) {
+        List<Segment> segments = segments( src, s.minLengthPct(), s.minGradient(), cancelled ) ;
         if( segments == null ) return null ;
-        int w = src.getWidth(), h = src.getHeight() ;
-        List<Point> points = points( segments, w, h, maxPoints, cancelled ) ;
+        return detect( segments, src.getWidth(), src.getHeight(), s, locks, cancelled ) ;
+    }
+
+    /**
+     * From segments found already (by {@link #segments} with the same
+     * length and sensitivity), so changing only how the points are found
+     * doesn't look for the lines again.
+     *
+     * @return what was found, or null if cancelled
+     */
+    public static Result detect( List<Segment> segments, int w, int h, Settings s, List<Lock> locks, BooleanSupplier cancelled ) {
+        List<Lock> sorted = new ArrayList<>( locks == null ? List.of() : locks ) ;
+        sorted.sort( Comparator.comparingInt( Lock::slot ) ) ;
+        List<Point> points = points( segments, w, h, s, sorted, cancelled ) ;
         if( points == null ) return null ;
-        double[] horizon = horizon( points, w, h ) ;
+        double[] horizon = horizonFor( points, w, h, s ) ;
         // A long level edge across the image (the sea's, a plain's) is the horizon itself, if the
         // level points can sit on it; it is steadier than a line through far-off points. Where
-        // they can't (a building's sharp points elsewhere), it was just an edge
-        double[] seen = visibleHorizon( segments, w ) ;
-        List<Point> onIt = seen == null ? null : onHorizon( points, seen, segments, w, h ) ;
-        if( onIt != null ) {
-            points  = onIt ;
-            horizon = seen ;
+        // they can't (a building's sharp points elsewhere), it was just an edge. Not with a level
+        // point the user placed: theirs decides
+        boolean lockedLevel = points.stream().anyMatch( p -> p.locked() && !vertical( p, w, h ) ) ;
+        if( s.type() != Type.ONE && !lockedLevel ) {
+            double[] seen = visibleHorizon( segments, w, s ) ;
+            List<Point> onIt = seen == null ? null : onHorizon( points, seen, segments, w, h, s ) ;
+            if( onIt != null ) {
+                points  = onIt ;
+                horizon = seen ;
+            }
         }
-        return new Result( w, h, segments, points, horizon ) ;
+        return new Result( w, h, segments, inSlots( points, sorted ), horizon ) ;
+    }
+
+    /**
+     * The points in the order they are shown: each locked one (they come
+     * first, in slot order) moved to its slot, the ones found filling the rest.
+     */
+    private static List<Point> inSlots( List<Point> points, List<Lock> sorted ) {
+        List<Point> out = new ArrayList<>() ;
+        List<Point> locked = new ArrayList<>() ;
+        for( Point p : points ) ( p.locked() ? locked : out ).add( p ) ;
+        for( int i = 0; i < locked.size() && i < sorted.size(); i++ ) {
+            out.add( Math.min( Math.max( 0, sorted.get( i ).slot() ), out.size() ), locked.get( i ) ) ;
+        }
+        return List.copyOf( out ) ;
+    }
+
+    /**
+     * The result with one point moved by hand, to (x, y, w) homogeneous in
+     * image pixels, and locked there. It takes the segments that run to its
+     * new place from its own and from those no other point has; the others
+     * keep theirs. The horizon is worked out again.
+     */
+    public static Result move( Result r, int index, double x, double y, double w, Settings s ) {
+        int width = r.width(), height = r.height() ;
+        double cx = width / 2.0, cy = height / 2.0, f = Math.max( width, height ) / 2.0 ;
+        java.util.Set<Segment> others = new java.util.HashSet<>() ;
+        for( int i = 0; i < r.points().size(); i++ ) if( i != index ) others.addAll( r.points().get( i ).segments() ) ;
+        List<Segment> pool = new ArrayList<>() ;
+        for( Segment seg : r.segments() ) if( !others.contains( seg ) ) pool.add( seg ) ;
+        Point p = claim( lines( pool, cx, cy, f ), x, y, w, s, cx, cy, f ) ;
+        List<Point> pts = new ArrayList<>( r.points() ) ;
+        pts.set( index, p ) ;
+        return new Result( width, height, r.segments(), List.copyOf( pts ), horizonFor( pts, width, height, s ) ) ;
+    }
+
+    /** The result with one point locked or unlocked where it is; nothing else changes. */
+    public static Result lock( Result r, int index, boolean locked ) {
+        List<Point> pts = new ArrayList<>( r.points() ) ;
+        pts.set( index, pts.get( index ).withLocked( locked ) ) ;
+        return new Result( r.width(), r.height(), r.segments(), List.copyOf( pts ), r.horizon() ) ;
+    }
+
+    /** The locks for every locked point of a result, each in its slot. */
+    public static List<Lock> locks( Result r ) {
+        List<Lock> out = new ArrayList<>() ;
+        if( r == null ) return out ;
+        for( int i = 0; i < r.points().size(); i++ ) if( r.points().get( i ).locked() ) out.add( Lock.of( i, r.points().get( i ) ) ) ;
+        return out ;
+    }
+
+    /**
+     * The horizon for these points: level through the point for one-point
+     * perspective, else through the level points ({@link #horizon}), the
+     * locked ones counting first.
+     */
+    static double[] horizonFor( List<Point> points, int width, int height, Settings s ) {
+        List<Point> ordered = new ArrayList<>() ;
+        for( Point p : points ) if( p.locked() ) ordered.add( p ) ;
+        for( Point p : points ) if( !p.locked() ) ordered.add( p ) ;
+        if( s.type() == Type.ONE ) {
+            for( Point p : ordered ) {
+                if( !p.atInfinity() && !vertical( p, width, height ) ) return new double[]{ 0, 1, -p.y() } ;
+            }
+            return null ;
+        }
+        return horizon( ordered, width, height ) ;
     }
 
     // ---------------- Line segments ----------------
@@ -125,194 +348,17 @@ public final class VanishingPoints {
      * @param minLengthPct the shortest to keep, in percent of the image's longer side
      */
     public static List<Segment> segments( BufferedImage src, int minLengthPct, BooleanSupplier cancelled ) {
-        int sw = src.getWidth(), sh = src.getHeight() ;
-        double scale = Math.min( 1.0, WORK_SIZE / (double) Math.max( sw, sh ) ) ;
-        int w = Math.max( 1, (int) Math.round( sw * scale ) ), h = Math.max( 1, (int) Math.round( sh * scale ) ) ;
-        float[] grey = blur( greys( src, w, h, cancelled ), w, h ) ;
-        if( grey == null || cancelled.getAsBoolean() ) return null ;
-
-        // Gradient: magnitude and the angle it points
-        float[] mag = new float[ w * h ], ang = new float[ w * h ] ;
-        for( int y = 1; y < h - 1; y++ ) {
-            for( int x = 1; x < w - 1; x++ ) {
-                int i = y * w + x ;
-                float gx = ( grey[ i - w + 1 ] + 2 * grey[ i + 1 ] + grey[ i + w + 1 ] )
-                         - ( grey[ i - w - 1 ] + 2 * grey[ i - 1 ] + grey[ i + w - 1 ] ) ;
-                float gy = ( grey[ i + w - 1 ] + 2 * grey[ i + w ] + grey[ i + w + 1 ] )
-                         - ( grey[ i - w - 1 ] + 2 * grey[ i - w ] + grey[ i - w + 1 ] ) ;
-                mag[i] = (float) Math.hypot( gx, gy ) ;
-                ang[i] = (float) Math.atan2( gy, gx ) ;
-            }
-        }
-        if( cancelled.getAsBoolean() ) return null ;
-
-        // Strongest edges first: bucket the edge pixels by magnitude
-        final int bins = 1024 ;
-        float top = 0 ;
-        for( float m : mag ) top = Math.max( top, m ) ;
-        if( top < MIN_GRADIENT ) return List.of() ;
-        int[] count = new int[ bins + 1 ] ;
-        for( float m : mag ) if( m >= MIN_GRADIENT ) count[ bin( m, top, bins ) ]++ ;
-        int[] start = new int[ bins + 1 ] ;
-        for( int b = bins - 1; b >= 0; b-- ) start[b] = start[ b + 1 ] + count[ b + 1 ] ;
-        int[] order = new int[ start[0] + count[0] ] ;
-        int[] fill  = start.clone() ;
-        for( int i = 0; i < mag.length; i++ ) if( mag[i] >= MIN_GRADIENT ) order[ fill[ bin( mag[i], top, bins ) ]++ ] = i ;
-
-        double minLength = Math.max( 10, minLengthPct / 100.0 * Math.max( w, h ) ) ;
-        boolean[] used = new boolean[ w * h ] ;
-        int[] region = new int[ w * h ] ;
-        List<Segment> out = new ArrayList<>() ;
-        for( int k = 0; k < order.length; k++ ) {
-            if( ( k & 0xFFF ) == 0 && cancelled.getAsBoolean() ) return null ;
-            int seed = order[k] ;
-            if( used[seed] ) continue ;
-            int n = grow( seed, w, h, mag, ang, used, region, TAU ) ;
-            if( n < minLength / 2 ) continue ;
-            Segment s = fit( region, n, w, mag, ang, minLength ) ;
-            // A region that came out thick or ragged has usually run into a neighbouring edge:
-            // give its pixels back and grow it again, keeping closer to the seed's direction
-            for( double tau = TAU / 2; s == null && tau >= TAU / 4 - 1e-9; tau /= 2 ) {
-                for( int i = 0; i < n; i++ ) used[ region[i] ] = false ;
-                n = grow( seed, w, h, mag, ang, used, region, tau ) ;
-                if( n < minLength / 2 ) break ;
-                s = fit( region, n, w, mag, ang, minLength ) ;
-            }
-            if( s != null ) out.add( new Segment( ( s.x1 + 0.5 ) / scale, ( s.y1 + 0.5 ) / scale,
-                                                  ( s.x2 + 0.5 ) / scale, ( s.y2 + 0.5 ) / scale ) ) ;
-        }
-        out.sort( Comparator.comparingDouble( Segment::length ).reversed() ) ;
-        return out ;
-    }
-
-    private static int bin( float m, float top, int bins ) {
-        return Math.min( bins, (int) ( m / top * bins ) ) ;
-    }
-
-    /** The image in greys (0–255), reduced to w × h by averaging the pixels each covers. */
-    private static float[] greys( BufferedImage src, int w, int h, BooleanSupplier cancelled ) {
-        int sw = src.getWidth(), sh = src.getHeight() ;
-        float[] sum = new float[ w * h ] ;
-        int[]   n   = new int[ w * h ] ;
-        int[] row = new int[ sw ] ;
-        int[] colOf = new int[ sw ] ;
-        for( int x = 0; x < sw; x++ ) colOf[x] = Math.min( w - 1, (int) ( (long) x * w / sw ) ) ;
-        for( int y = 0; y < sh; y++ ) {
-            if( ( y & 63 ) == 0 && cancelled.getAsBoolean() ) return null ;
-            src.getRGB( 0, y, sw, 1, row, 0, sw ) ;
-            int base = Math.min( h - 1, (int) ( (long) y * h / sh ) ) * w ;
-            for( int x = 0; x < sw; x++ ) {
-                int p = row[x] ;
-                float g = 0.299f * ( ( p >> 16 ) & 0xFF ) + 0.587f * ( ( p >> 8 ) & 0xFF ) + 0.114f * ( p & 0xFF ) ;
-                sum[ base + colOf[x] ] += g ;
-                n  [ base + colOf[x] ]++ ;
-            }
-        }
-        for( int i = 0; i < sum.length; i++ ) if( n[i] > 0 ) sum[i] /= n[i] ;
-        return sum ;
-    }
-
-    /** A light 5-tap binomial blur, to quieten noise and pixel steps before the gradient. */
-    private static float[] blur( float[] in, int w, int h ) {
-        if( in == null ) return null ;
-        float[] k = { 1 / 16f, 4 / 16f, 6 / 16f, 4 / 16f, 1 / 16f } ;
-        float[] tmp = new float[ in.length ], out = new float[ in.length ] ;
-        for( int y = 0; y < h; y++ ) {
-            for( int x = 0; x < w; x++ ) {
-                float s = 0 ;
-                for( int j = -2; j <= 2; j++ ) s += k[ j + 2 ] * in[ y * w + Math.max( 0, Math.min( w - 1, x + j ) ) ] ;
-                tmp[ y * w + x ] = s ;
-            }
-        }
-        for( int y = 0; y < h; y++ ) {
-            for( int x = 0; x < w; x++ ) {
-                float s = 0 ;
-                for( int j = -2; j <= 2; j++ ) s += k[ j + 2 ] * tmp[ Math.max( 0, Math.min( h - 1, y + j ) ) * w + x ] ;
-                out[ y * w + x ] = s ;
-            }
-        }
-        return out ;
+        return segments( src, minLengthPct, Settings.DEFAULT.minGradient(), cancelled ) ;
     }
 
     /**
-     * Grows a region from the seed over neighbouring edge pixels whose
-     * gradient points within tau of the region's mean direction.
-     * Its pixels go into {@code region}; returns how many.
+     * The image's straight edges, in its own pixels, longest first; null if cancelled.
+     *
+     * @param minLengthPct the shortest to keep, in percent of the image's longer side
+     * @param minGradient  the edge strength (Sobel, 0–255 greys) below which a pixel isn't an edge
      */
-    private static int grow( int seed, int w, int h, float[] mag, float[] ang, boolean[] used, int[] region, double tau ) {
-        int n = 0 ;
-        region[ n++ ] = seed ;
-        used[seed] = true ;
-        double sx = Math.cos( ang[seed] ), sy = Math.sin( ang[seed] ) ;
-        double mean = ang[seed] ;
-        for( int r = 0; r < n; r++ ) {
-            int p = region[r], px = p % w, py = p / w ;
-            for( int dy = -1; dy <= 1; dy++ ) {
-                int y = py + dy ;
-                if( y < 1 || y >= h - 1 ) continue ;
-                for( int dx = -1; dx <= 1; dx++ ) {
-                    int x = px + dx ;
-                    if( x < 1 || x >= w - 1 ) continue ;
-                    int q = y * w + x ;
-                    if( used[q] || mag[q] < MIN_GRADIENT || angleDiff( ang[q], mean ) > tau ) continue ;
-                    used[q] = true ;
-                    region[ n++ ] = q ;
-                    sx += Math.cos( ang[q] ) ;
-                    sy += Math.sin( ang[q] ) ;
-                    mean = Math.atan2( sy, sx ) ;
-                }
-            }
-        }
-        return n ;
-    }
-
-    private static double angleDiff( double a, double b ) {
-        double d = Math.abs( a - b ) % ( 2 * Math.PI ) ;
-        return d > Math.PI ? 2 * Math.PI - d : d ;
-    }
-
-    /**
-     * The segment along a region's main axis (weighted by edge strength), if
-     * the region is long enough, thin, well filled and lies across its edges.
-     * In working pixels; null if it doesn't qualify.
-     */
-    private static Segment fit( int[] region, int n, int w, float[] mag, float[] ang, double minLength ) {
-        double sw = 0, cx = 0, cy = 0 ;
-        for( int i = 0; i < n; i++ ) {
-            int p = region[i] ;
-            double m = mag[p] ;
-            sw += m ; cx += m * ( p % w ) ; cy += m * ( p / w ) ;
-        }
-        cx /= sw ; cy /= sw ;
-        double sxx = 0, syy = 0, sxy = 0 ;
-        for( int i = 0; i < n; i++ ) {
-            int p = region[i] ;
-            double m = mag[p], dx = p % w - cx, dy = p / w - cy ;
-            sxx += m * dx * dx ; syy += m * dy * dy ; sxy += m * dx * dy ;
-        }
-        double theta = 0.5 * Math.atan2( 2 * sxy, sxx - syy ) ;   // the main axis
-        double ux = Math.cos( theta ), uy = Math.sin( theta ) ;
-
-        // The axis should run along the edge, i.e. across the gradient
-        double gx = 0, gy = 0 ;
-        for( int i = 0; i < n; i++ ) {
-            gx += Math.cos( ang[ region[i] ] ) ;
-            gy += Math.sin( ang[ region[i] ] ) ;
-        }
-        double gl = Math.hypot( gx, gy ) ;
-        if( gl == 0 || Math.abs( ux * gx + uy * gy ) / gl > Math.sin( TAU ) ) return null ;
-
-        double tMin = Double.MAX_VALUE, tMax = -Double.MAX_VALUE, nMin = Double.MAX_VALUE, nMax = -Double.MAX_VALUE ;
-        for( int i = 0; i < n; i++ ) {
-            int p = region[i] ;
-            double dx = p % w - cx, dy = p / w - cy ;
-            double t = dx * ux + dy * uy, o = -dx * uy + dy * ux ;
-            tMin = Math.min( tMin, t ) ; tMax = Math.max( tMax, t ) ;
-            nMin = Math.min( nMin, o ) ; nMax = Math.max( nMax, o ) ;
-        }
-        double length = tMax - tMin + 1, width = nMax - nMin + 1 ;
-        if( length < minLength || length / width < MIN_ASPECT || n / ( length * width ) < MIN_DENSITY ) return null ;
-        return new Segment( cx + tMin * ux, cy + tMin * uy, cx + tMax * ux, cy + tMax * uy ) ;
+    public static List<Segment> segments( BufferedImage src, int minLengthPct, double minGradient, BooleanSupplier cancelled ) {
+        return LineSegments.find( src, minLengthPct, minGradient, cancelled ) ;
     }
 
     // ---------------- Vanishing points ----------------
@@ -334,20 +380,88 @@ public final class VanishingPoints {
     }
 
     /**
-     * The vanishing points the segments meet at, the best supported first;
-     * null if cancelled.
+     * The vanishing points the segments meet at, the best supported first,
+     * with the default settings but for how many; null if cancelled.
      */
     public static List<Point> points( List<Segment> segments, int width, int height, int maxPoints, BooleanSupplier cancelled ) {
+        return points( segments, width, height, Settings.DEFAULT.withMaxPoints( maxPoints ), List.of(), cancelled ) ;
+    }
+
+    /**
+     * The vanishing points the segments meet at: the locked ones first (in
+     * the order given, each taking the segments that run to it), then those
+     * found, the best supported first, as the perspective type asks; null if
+     * cancelled.
+     */
+    public static List<Point> points( List<Segment> segments, int width, int height, Settings s, List<Lock> locks,
+                                      BooleanSupplier cancelled ) {
         double cx = width / 2.0, cy = height / 2.0, f = Math.max( width, height ) / 2.0 ;
         List<Line> lines = lines( segments, cx, cy, f ) ;
-        double tol = Math.toRadians( ANGLE_TOLERANCE_DEG ) ;
+        double tol = s.tolerance() ;
         Random rnd = new Random( 0x5EED_0F_FAL ^ segments.size() ) ;
         List<Point> found = new ArrayList<>() ;
-        double firstSupport = 0 ;
 
-        while( found.size() < maxPoints && lines.size() >= MIN_SUPPORT ) {
+        int lockedLevel = 0 ;
+        boolean lockedUp = false ;
+        for( Lock k : locks ) {
+            Point p = claim( lines, k.x(), k.y(), k.w(), s, cx, cy, f ) ;
+            found.add( p ) ;
+            if( vertical( p, width, height ) ) lockedUp = true ;
+            else lockedLevel++ ;
+        }
+
+        switch( s.type() ) {
+            case AUTO -> {
+                if( !search( lines, s.maxPoints() - found.size(), found, s, cx, cy, f, rnd, cancelled ) ) return null ;
+            }
+            case ONE -> {
+                // The planes facing the viewer: their level and upright lines don't recede
+                double frontal = Math.toRadians( Math.max( FRONTAL_DEG, 2 * s.toleranceDeg() ) ) ;
+                List<Line> receding = new ArrayList<>() ;
+                for( Line l : lines ) {
+                    if( Math.abs( l.uy ) > Math.sin( frontal ) && Math.abs( l.ux ) > Math.sin( frontal ) ) receding.add( l ) ;
+                }
+                if( !search( receding, 1 - lockedLevel, found, s, cx, cy, f, rnd, cancelled ) ) return null ;
+            }
+            case TWO -> {
+                if( !lockedUp ) {
+                    // The verticals stay upright: their point is straight up, at infinity. Its lines
+                    // are taken out even when too few to show it, so they can't make a level point
+                    Point up = claim( lines, 0, 1, 0, s, cx, cy, f ) ;
+                    if( up.segments().size() >= s.minSupport() ) found.add( up.withLocked( false ) ) ;
+                }
+                if( !search( lines, 2 - lockedLevel, found, s, cx, cy, f, rnd, cancelled ) ) return null ;
+            }
+            case THREE -> {
+                if( !lockedUp ) {
+                    // The verticals' point, from the steep lines only
+                    List<Line> steep = new ArrayList<>() ;
+                    for( Line l : lines ) if( Math.abs( l.ux ) < Math.sin( Math.toRadians( STEEP_DEG ) ) ) steep.add( l ) ;
+                    List<Line> before = new ArrayList<>( steep ) ;
+                    if( !search( steep, 1, found, s, cx, cy, f, rnd, cancelled ) ) return null ;
+                    before.removeAll( steep ) ;    // what it took
+                    lines.removeAll( before ) ;
+                }
+                if( !search( lines, 2 - lockedLevel, found, s, cx, cy, f, rnd, cancelled ) ) return null ;
+            }
+        }
+        return found ;
+    }
+
+    /**
+     * Sequential RANSAC: finds up to n more points among the lines, adding
+     * them to {@code found} and taking their lines out of {@code lines}.
+     *
+     * @return false if cancelled
+     */
+    private static boolean search( List<Line> lines, int n, List<Point> found, Settings s, double cx, double cy, double f,
+                                   Random rnd, BooleanSupplier cancelled ) {
+        double tol = s.tolerance() ;
+        double firstSupport = 0 ;
+        int added = 0 ;
+        while( added < n && lines.size() >= s.minSupport() ) {
             double[] best = ransac( lines, tol, rnd, cancelled ) ;
-            if( best == null ) return cancelled.getAsBoolean() ? null : found ;
+            if( best == null ) return !cancelled.getAsBoolean() ;
             for( int round = 0; round < 3; round++ ) {   // refine over its segments, then gather them again
                 List<Line> in = inliers( lines, best, tol ) ;
                 if( in.size() < 2 ) break ;
@@ -359,39 +473,68 @@ public final class VanishingPoints {
             List<Line> in = inliers( lines, best, tol ) ;
             double support = 0 ;
             for( Line l : in ) support += l.weight ;
-            if( in.size() < MIN_SUPPORT || !spread( in ) ) break ;
-            if( found.isEmpty() ) firstSupport = support ;
+            if( in.size() < s.minSupport() || !spread( in ) ) break ;
+            if( added == 0 ) firstSupport = support ;
             else if( support < 0.08 * firstSupport ) break ;
             lines.removeAll( in ) ;
-            if( nearAny( best, found, cx, cy, f ) ) continue ;   // the same direction again, a few degrees off: not a new point
+            if( nearAny( best, found, cx, cy, f, s ) ) continue ;   // the same direction again, a few degrees off: not a new point
 
             List<Segment> segs = new ArrayList<>() ;
             for( Line l : in ) segs.add( l.seg ) ;
             segs.sort( Comparator.comparingDouble( Segment::length ).reversed() ) ;
             found.add( toImage( best, cx, cy, f, support * f, segs ) ) ;
+            added++ ;
         }
-        return found ;
+        return true ;
     }
 
     /**
-     * True if the point lies within {@link #MIN_SEPARATION} of one already
-     * found, measured as the angle between the directions they are seen in
-     * by a camera of {@link #FOCAL} focal length: so a point at infinity and
-     * a far-off finite point in the same direction count as one.
+     * A locked point at (x, y, w), homogeneous in image pixels, with the
+     * lines that run to it, which are taken out of {@code lines}. It stays
+     * exactly where it was put, even with few lines or none.
      */
-    private static boolean nearAny( double[] v, List<Point> found, double cx, double cy, double f ) {
-        double[] a = ray( v[0], v[1], v[2] ) ;
+    private static Point claim( List<Line> lines, double x, double y, double w, Settings s, double cx, double cy, double f ) {
+        double[] v ;
+        if( w == 0 ) {
+            double d = Math.hypot( x, y ) ;
+            v = d == 0 ? new double[]{ 0, 1, 0 } : new double[]{ x / d, y / d, 0 } ;
+            x = v[0] ;
+            y = v[1] ;
+        }
+        else v = new double[]{ ( x / w - cx ) / f, ( y / w - cy ) / f, 1 } ;
+        List<Line> in = inliers( lines, v, s.tolerance() ) ;
+        lines.removeAll( in ) ;
+        double support = 0 ;
+        List<Segment> segs = new ArrayList<>() ;
+        for( Line l : in ) {
+            support += l.weight ;
+            segs.add( l.seg ) ;
+        }
+        segs.sort( Comparator.comparingDouble( Segment::length ).reversed() ) ;
+        return w == 0 ? new Point( x, y, 0, support * f, List.copyOf( segs ), true )
+                      : new Point( x / w, y / w, 1, support * f, List.copyOf( segs ), true ) ;
+    }
+
+    /**
+     * True if the point lies within the settings' separation of one already
+     * found, measured as the angle between the directions they are seen in
+     * by a camera with the settings' lens: so a point at infinity and a
+     * far-off finite point in the same direction count as one.
+     */
+    private static boolean nearAny( double[] v, List<Point> found, double cx, double cy, double f, Settings s ) {
+        double focal = s.lens().focal() ;
+        double[] a = ray( v[0], v[1], v[2], focal ) ;
         for( Point p : found ) {
-            double[] b = p.atInfinity() ? ray( p.x, p.y, 0 ) : ray( ( p.x - cx ) / f, ( p.y - cy ) / f, 1 ) ;
+            double[] b = p.atInfinity() ? ray( p.x, p.y, 0, focal ) : ray( ( p.x - cx ) / f, ( p.y - cy ) / f, 1, focal ) ;
             double cos = Math.abs( a[0] * b[0] + a[1] * b[1] + a[2] * b[2] ) ;
-            if( cos > Math.cos( MIN_SEPARATION ) ) return true ;
+            if( cos > Math.cos( s.separation() ) ) return true ;
         }
         return false ;
     }
 
-    /** The unit direction a camera sees a normalised homogeneous point in. */
-    private static double[] ray( double x, double y, double w ) {
-        double z = w * FOCAL, n = Math.sqrt( x * x + y * y + z * z ) ;
+    /** The unit direction a camera of this focal length sees a normalised homogeneous point in. */
+    private static double[] ray( double x, double y, double w, double focal ) {
+        double z = w * focal, n = Math.sqrt( x * x + y * y + z * z ) ;
         return new double[]{ x / n, y / n, z / n } ;
     }
 
@@ -546,16 +689,16 @@ public final class VanishingPoints {
     // ---------------- Horizon ----------------
 
     /**
-     * A horizon seen in the image: the longest segment within
-     * {@value #ANGLE_TOLERANCE_DEG}° of level that spans at least
+     * A horizon seen in the image: the longest segment within the
+     * settings' tolerance of level that spans at least
      * {@value #VISIBLE_HORIZON_SPAN} of the image's width, as a line
      * a·x + b·y + c = 0 (a² + b² = 1); null if there is none.
      */
-    static double[] visibleHorizon( List<Segment> segments, int width ) {
+    static double[] visibleHorizon( List<Segment> segments, int width, Settings st ) {
         for( Segment s : segments ) {   // longest first
             if( s.length() < VISIBLE_HORIZON_SPAN * width ) return null ;
             double dx = s.x2 - s.x1, dy = s.y2 - s.y1 ;
-            if( Math.abs( dy ) > Math.abs( dx ) * Math.tan( Math.toRadians( ANGLE_TOLERANCE_DEG ) ) ) continue ;
+            if( Math.abs( dy ) > Math.abs( dx ) * Math.tan( st.tolerance() ) ) continue ;
             double len = Math.hypot( dx, dy ), a = -dy / len, b = dx / len ;
             return new double[]{ a, b, -( a * s.x1 + b * s.y1 ) } ;
         }
@@ -571,16 +714,16 @@ public final class VanishingPoints {
      * fits there much worse than where it was found ({@value #ON_HORIZON_FIT}
      * of its score): then that horizon is not this image's.
      */
-    static List<Point> onHorizon( List<Point> points, double[] hz, List<Segment> segments, int width, int height ) {
+    static List<Point> onHorizon( List<Point> points, double[] hz, List<Segment> segments, int width, int height, Settings st ) {
         double cx = width / 2.0, cy = height / 2.0, f = Math.max( width, height ) / 2.0 ;
-        double tol = Math.toRadians( ANGLE_TOLERANCE_DEG ) ;
+        double tol = st.tolerance() ;
         // The horizon in normalised coordinates: its point nearest the centre, and its direction
         double d0 = hz[0] * cx + hz[1] * cy + hz[2] ;
         double px = ( cx - d0 * hz[0] - cx ) / f, py = ( cy - d0 * hz[1] - cy ) / f, dx = -hz[1], dy = hz[0] ;
         List<Point> out = new ArrayList<>() ;
         for( int i = 0; i < points.size(); i++ ) {
             Point p = points.get( i ) ;
-            if( vertical( p, width, height ) ) {
+            if( p.locked() || vertical( p, width, height ) ) {   // a locked point stays where it is
                 out.add( p ) ;
                 continue ;
             }
@@ -607,7 +750,7 @@ public final class VanishingPoints {
             if( bestScore < ON_HORIZON_FIT * ownScore ) return null ;
             List<Line> in = inliers( lines, best, tol ) ;
             double[] u = unit( best ) ;
-            if( in.size() < MIN_SUPPORT || nearAny( u, out, cx, cy, f ) ) continue ;   // nothing of its own left there
+            if( in.size() < st.minSupport() || nearAny( u, out, cx, cy, f, st ) ) continue ;   // nothing of its own left there
             double support = 0 ;
             List<Segment> segs = new ArrayList<>() ;
             for( Line l : in ) {

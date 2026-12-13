@@ -1,6 +1,7 @@
 package com.sandy.colorstudio.ui.image;
 
 import com.sandy.colorstudio.image.ImageDocument ;
+import com.sandy.colorstudio.image.analysis.VanishingPoints ;
 import com.sandy.colorstudio.image.region.Region ;
 import com.sandy.colorstudio.model.ImageSample ;
 import com.sandy.colorstudio.image.sampling.Sampler ;
@@ -57,6 +58,22 @@ public class ImageCanvas extends JComponent implements Scrollable {
     private String        overlayCacheKey ;
     private GridOptions   grid ;         // drawn over the image; null for none
     private PerspectiveGuides.View perspective ;   // vanishing points and guides drawn over the image; null for none
+
+    /** Told as a vanishing point's marker is dragged. */
+    public interface PerspectiveDragListener {
+        /**
+         * @param index    the point being dragged
+         * @param p        where it is now, homogeneous in image pixels: {x, y, w}
+         * @param finished true when the button is let go
+         */
+        void pointDragged( int index, double[] p, boolean finished ) ;
+    }
+
+    private PerspectiveDragListener perspectiveDrag ;
+    private int                     dragIndex = -1 ;     // the point whose marker is held; -1 for none
+    private VanishingPoints.Point   dragFrom ;           // that point when it was grabbed
+    private double                  dragX, dragY ;       // where it was grabbed, in canvas pixels
+    private boolean                 overMarker ;         // the pointer is over a marker (the cursor shows it)
     private Region        selection ;    // outlined over the image (file pixels); null for none
     private int           originX, originY ;   // the file pixel shown at the image's (0, 0): the crop's corner
     private double        zoom = 1 ;
@@ -84,6 +101,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
                     return ;
                 }
                 requestFocusInWindow() ;   // for Enter / Escape, and so Undo knows the image is being worked on
+                if( SwingUtilities.isLeftMouseButton( e ) && grabMarker( local( e ) ) ) return ;
                 if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.pressed( ImageCanvas.this, local( e ) ) ;
             }
 
@@ -96,12 +114,24 @@ public class ImageCanvas extends JComponent implements Scrollable {
                     panFrom = now ;
                     return ;
                 }
+                if( dragIndex >= 0 ) {
+                    dragMarker( local( e ), false ) ;
+                    return ;
+                }
                 if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.dragged( ImageCanvas.this, local( e ) ) ;
             }
 
             @Override
             public void mouseMoved( MouseEvent e ) {
-                if( doc != null && panFrom == null && tool != null ) tool.moved( ImageCanvas.this, local( e ) ) ;
+                if( doc == null || panFrom != null ) return ;
+                MouseEvent l = local( e ) ;
+                boolean over = markerIndexAt( l.getX(), l.getY() ) >= 0 ;
+                if( over != overMarker ) {
+                    overMarker = over ;
+                    setCursor( over ? java.awt.Cursor.getPredefinedCursor( java.awt.Cursor.HAND_CURSOR )
+                                    : tool == null ? null : tool.cursor() ) ;
+                }
+                if( !over && tool != null ) tool.moved( ImageCanvas.this, l ) ;
             }
 
             @Override
@@ -109,6 +139,10 @@ public class ImageCanvas extends JComponent implements Scrollable {
                 if( panFrom != null ) {
                     panFrom = null ;
                     setCursor( tool == null ? null : tool.cursor() ) ;
+                    return ;
+                }
+                if( dragIndex >= 0 ) {
+                    dragMarker( local( e ), true ) ;
                     return ;
                 }
                 if( doc != null && SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.released( ImageCanvas.this, local( e ) ) ;
@@ -239,10 +273,70 @@ public class ImageCanvas extends JComponent implements Scrollable {
     }
 
     /** A grid to draw over the image (not part of it, so never saved); null for none. */
+    /** The grid drawn over the image now; null for none. */
+    public GridOptions getGrid() {
+        return doc == null ? null : grid ;
+    }
+
+    /** The perspective guides drawn over the image now (they match its size); null for none. */
+    public PerspectiveGuides.View getShownPerspective() {
+        return perspectiveShown() ? perspective : null ;
+    }
+
     public void setGrid( GridOptions g ) {
         if( java.util.Objects.equals( grid, g ) ) return ;
         grid = g ;
         repaint() ;
+    }
+
+    /**
+     * Who is told when a vanishing point's marker is dragged; null to make
+     * the markers not draggable. A press on a marker grabs it rather than
+     * going to the tool.
+     */
+    public void setPerspectiveDragListener( PerspectiveDragListener l ) {
+        perspectiveDrag = l ;
+    }
+
+    /** True while a vanishing point's marker is held. */
+    public boolean isDraggingPerspective() {
+        return dragIndex >= 0 ;
+    }
+
+    private boolean perspectiveShown() {
+        return perspective != null && perspective.result() != null && doc != null
+               && perspective.result().width() == doc.width() && perspective.result().height() == doc.height() ;
+    }
+
+    /** The point whose marker is under this canvas point; -1 for none (or if markers can't be dragged). */
+    private int markerIndexAt( int x, int y ) {
+        if( perspectiveDrag == null || !perspectiveShown() ) return -1 ;
+        int w = (int) Math.round( doc.width() * zoom ), h = (int) Math.round( doc.height() * zoom ) ;
+        return PerspectiveGuides.markerAt( perspective, zoom, w, h, x, y ) ;
+    }
+
+    /** Grabs the marker under the press, if there is one. @return true if one was grabbed */
+    private boolean grabMarker( MouseEvent e ) {
+        int i = markerIndexAt( e.getX(), e.getY() ) ;
+        if( i < 0 ) return false ;
+        dragIndex = i ;
+        dragFrom  = perspective.result().points().get( i ) ;
+        dragX     = e.getX() ;
+        dragY     = e.getY() ;
+        setCursor( java.awt.Cursor.getPredefinedCursor( java.awt.Cursor.MOVE_CURSOR ) ) ;
+        return true ;
+    }
+
+    private void dragMarker( MouseEvent e, boolean finished ) {
+        int i = dragIndex ;
+        if( finished ) {
+            dragIndex  = -1 ;
+            overMarker = false ;
+            setCursor( tool == null ? null : tool.cursor() ) ;
+        }
+        if( doc == null || perspectiveDrag == null ) return ;
+        int w = (int) Math.round( doc.width() * zoom ), h = (int) Math.round( doc.height() * zoom ) ;
+        perspectiveDrag.pointDragged( i, PerspectiveGuides.dragTo( dragFrom, dragX, dragY, e.getX(), e.getY(), zoom, w, h ), finished ) ;
     }
 
     /** Perspective guides to draw over the image (not part of it, so never saved); null for none. */
@@ -482,8 +576,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
         }
         paintOverlay( g, w, h ) ;
         paintGrid( g, w, h ) ;
-        if( perspective != null && perspective.result() != null
-            && perspective.result().width() == doc.width() && perspective.result().height() == doc.height() ) {
+        if( perspectiveShown() ) {
             PerspectiveGuides.paint( g, perspective, zoom, w, h ) ;
         }
         paintSelection( g ) ;
@@ -514,24 +607,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
      */
     private void paintGrid( Graphics2D g, int w, int h ) {
         if( grid == null || doc == null ) return ;
-        Graphics2D gg = (Graphics2D) g.create() ;
-        try {
-            gg.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF ) ;
-            gg.setStroke( new BasicStroke( 1f ) ) ;
-            gg.setColor( grid.color() ) ;
-            int cols = grid.columns(), rows = grid.rows() ;
-            for( int i = 1; i < cols; i++ ) {
-                int x = (int) Math.round( w * i / (double) cols ) ;
-                gg.drawLine( x, 0, x, h - 1 ) ;
-            }
-            for( int i = 1; i < rows; i++ ) {
-                int y = (int) Math.round( h * i / (double) rows ) ;
-                gg.drawLine( 0, y, w - 1, y ) ;
-            }
-        }
-        finally {
-            gg.dispose() ;
-        }
+        grid.paint( g, w, h, 1f ) ;
     }
 
     /** Draws a region's outline over the image: a dotted line, black and white dots in turn, so it shows on any colour. */

@@ -1,6 +1,9 @@
 package com.sandy.colorstudio.ui.image;
 
+import java.awt.BasicStroke ;
 import java.awt.Color ;
+import java.awt.Graphics2D ;
+import java.awt.RenderingHints ;
 import java.util.prefs.Preferences ;
 
 /**
@@ -40,5 +43,30 @@ public record GridOptions( int columns, int rows, Color color ) {
         prefs.putInt( PREF_COLUMNS, columns ) ;
         prefs.putInt( PREF_ROWS, rows ) ;
         prefs.putInt( PREF_COLOR, color.getRGB() ) ;
+    }
+
+    /**
+     * Draws the grid's lines over a w × h area whose top-left corner is at
+     * (0, 0), lineWidth wide (1 on screen; more when drawn into a large
+     * exported image).
+     */
+    public void paint( Graphics2D g, int w, int h, float lineWidth ) {
+        Graphics2D gg = (Graphics2D) g.create() ;
+        try {
+            gg.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF ) ;
+            gg.setStroke( new BasicStroke( lineWidth ) ) ;
+            gg.setColor( color ) ;
+            for( int i = 1; i < columns; i++ ) {
+                int x = (int) Math.round( w * i / (double) columns ) ;
+                gg.drawLine( x, 0, x, h - 1 ) ;
+            }
+            for( int i = 1; i < rows; i++ ) {
+                int y = (int) Math.round( h * i / (double) rows ) ;
+                gg.drawLine( 0, y, w - 1, y ) ;
+            }
+        }
+        finally {
+            gg.dispose() ;
+        }
     }
 }

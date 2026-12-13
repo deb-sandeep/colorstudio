@@ -124,8 +124,15 @@ recipe that matches it (ΔE 0.3).*
   and draws guide lines running to each, in its own colour, with the lines it
   found traced on to their point and the estimated horizon. A point can lie in
   the image, off it (an arrow on the edge points to it) or at infinity
-  (parallel guides). Set how many points, the shortest line used, the guides
-  per point and their opacity in the tool panel; hide any point.
+  (parallel guides).
+  - Choose the perspective: Auto, 1-point, 2-point (verticals kept upright) or
+    3-point (a verticals' point found among the steep lines).
+  - Fine tuning for natural subjects: line angle tolerance, edge sensitivity,
+    lines needed per point, the smallest gap between points, and the lens.
+  - Drag a point's marker to move it; it is then locked. Lock any point, and
+    Search again finds the others around it.
+  - Set the shortest line used, the guides per point and their opacity; hide
+    any point.
 - **Operations pipeline:**
   - Crop, which has ratio presets.
   - Blur and pixelate, applied to the whole image or to a rectangle or lasso
@@ -133,7 +140,9 @@ recipe that matches it (ΔE 0.3).*
   - Each step is undoable, and the operations are saved with the session.
   - Everything reads the processed image: sampling, studies and exports.
 - **Save / Save as / Export** writes the image as it is shown (for example the
-  value study or the line sketch).
+  value study or the line sketch). The grid and perspective guides are left
+  out, except that Export offers **Include guides** while they are showing,
+  which draws them into the copy, scaled to the image's size.
 
 ![Line sketch](docs/images/line-sketch.png)
 

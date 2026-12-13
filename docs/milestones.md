@@ -803,6 +803,54 @@ Notes:
     horizon with a point off the image, blank, cancel, eigenvector), `PerspectiveGuidesTest` (3).
   - **Not yet run by hand** in the app.
 
+- **Perspective: types, fine tuning, moving and locking points (added during M9).**
+  - **Perspective type** (Auto / 1-point / 2-point / 3-point). Auto is the search as before, up to
+    "Find up to" points (that spinner is greyed out for the others). 1-point sets aside lines
+    within 3° (or twice the tolerance) of level or upright, the planes facing the viewer, finds one
+    point, and draws the horizon level through it. 2-point puts the verticals' point straight up
+    at infinity (its lines are taken out even when too few to show it, so slightly leaning
+    verticals can't make a false third point), then finds two level points. 3-point finds the
+    verticals' point among lines within 30° of upright only, then two level points.
+  - **Fine tuning** (folded away under "▸ Fine tuning"): line angle tolerance 0.5–6° (2°), edge
+    sensitivity 0–100% (80% = the old Sobel threshold of 20; 0% → 80, 100% → 5), lines needed per
+    point 3–20 (5), smallest gap between points 4–30° (12°), lens Wide angle / Normal / Telephoto
+    (focal 0.8 / 1.5 / 3 half-sizes), and Defaults. Detection sliders search again when let go.
+    Changing only how the points are found reuses the lines found (only the shortest line and
+    the sensitivity change those). All app preferences.
+  - **Moving a point:** drag its marker on the image (the pointer becomes a hand over it). A point
+    in or off the image moves with the pointer; a point at infinity turns to the direction from
+    the image's centre to the pointer. Its lines and the horizon follow live. When let go it is
+    locked there; the status bar says where and how many lines run to it. A press on a marker
+    takes it rather than going to the tool; Shift-drag still pans.
+  - **Locking:** each point row has a Lock tick. Locked points stay put through Search again and
+    any change of settings, keep their number and colour (slot), and the search finds the others
+    around them (a locked point counts towards the type's points; the verticals' rule is skipped
+    if a locked point is the verticals'). With a locked level point the visible-horizon rule is
+    skipped, and the horizon goes through the locked points first. Locked points have a square
+    marker (or a white-outlined arrow) and "· locked" on the canvas and in their row. Unlock all
+    lets them go and searches again. Locks belong to the image file at its size: they survive
+    blur and pixelate, and are dropped for another image or a crop. Not saved with the session.
+  - **Code:** `VanishingPoints.Settings` / `Type` / `Lens` / `Lock`, `detect( …, Settings, locks, … )`
+    (also from known segments), `move`, `lock`, `locks`; `Point.locked`; `PerspectiveOptions`
+    holds the `Settings`; `PerspectiveControls.Listener`; `PerspectiveGuides.marker` / `markerAt`
+    / `dragTo`; `ImageCanvas.setPerspectiveDragListener`; `ImagePanel` keeps the locks.
+  - **Tests:** 10 more in `VanishingPointsTest` (each type, a lock in its slot, moving, tolerance,
+    sensitivity, support, settings, known lines) and 5 more in `PerspectiveGuidesTest` (grabbing,
+    dragging, locked markers, options saved, controls); 278 tests in total.
+  - **Not yet run by hand** in the app.
+
+- **Export with guides (added during M9).** Export image… shows an **Include guides** tick
+  beside the file list while the grid or the perspective guides are showing (on by default,
+  remembered). It draws them into the exported copy as they are shown: grid lines; guide
+  lines, found lines and traces, horizon and markers, without hidden points, at the chosen
+  opacity. They are drawn as on a view of about 1000 px, so in a larger image the lines,
+  markers and labels scale up to match (×4 for a 4000 px image) and never come out thinner
+  than on screen. Transparency is kept. The status bar says "Exported x.png with the grid and
+  perspective guides". Save and Save as never include them, so the image in use stays clean.
+  Code: `ui.image.ExportGuides`, `ImageCanvas.paintGrid( g, grid, w, h, width )` (shared with
+  the screen), `getGrid` / `getShownPerspective`, `ImagePanel.exportImage`. Test:
+  `ExportGuidesTest` (6); 284 tests in total. Not yet run by hand.
+
 ## M10 — Polish and acceptance
 
 - [ ] Go through the acceptance checklist in the write-up (layout, both themes)

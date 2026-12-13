@@ -1,18 +1,17 @@
 package com.sandy.colorstudio.ui.image;
 
+import com.sandy.colorstudio.ui.common.Prefs ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.colorstudio.image.filter.RegionOverlay ;
 import com.sandy.colorstudio.image.filter.ValueStudy ;
 import com.sandy.colorstudio.ui.common.SwatchIcon ;
 
-import javax.swing.BorderFactory ;
 import javax.swing.Box ;
 import javax.swing.BoxLayout ;
 import javax.swing.ButtonGroup ;
 import javax.swing.JComponent ;
 import javax.swing.JLabel ;
 import javax.swing.JPanel ;
-import javax.swing.JSeparator ;
 import javax.swing.JToggleButton ;
 import javax.swing.SwingConstants ;
 import javax.swing.UIManager ;
@@ -67,10 +66,7 @@ public class ValueStudyControls {
         this.prefs    = prefs ;
         this.onChange = onChange ;
         this.levels   = Math.max( MIN_LEVELS, Math.min( MAX_LEVELS, prefs.getInt( PREF_LEVELS, DEFAULT_LEVELS ) ) ) ;
-        RegionOverlay.Style s ;
-        try { s = RegionOverlay.Style.valueOf( prefs.get( PREF_STYLE, RegionOverlay.Style.OUTLINE.name() ) ) ; }
-        catch( IllegalArgumentException e ) { s = RegionOverlay.Style.OUTLINE ; }
-        this.style = s ;
+        this.style    = Prefs.getEnum( prefs, PREF_STYLE, RegionOverlay.Style.OUTLINE ) ;
     }
 
     /** How the chosen groups are marked on the image. */

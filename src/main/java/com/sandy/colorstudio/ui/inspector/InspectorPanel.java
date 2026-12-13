@@ -4,7 +4,6 @@ import com.sandy.colorstudio.ui.common.Icons ;
 import com.sandy.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.colorstudio.colorwheel.HueFamily ;
-import com.sandy.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.colorstudio.model.StudioModel ;
 import com.sandy.colorstudio.model.event.ModelEvent ;
 import com.sandy.colorstudio.model.ColorInfo ;

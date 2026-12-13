@@ -1,11 +1,11 @@
 package com.sandy.colorstudio.ui;
 
+import com.sandy.colorstudio.ui.common.Prefs ;
 import com.sandy.colorstudio.colorwheel.HueFamily ;
 import com.sandy.colorstudio.colorwheel.WheelMapper ;
 import com.sandy.colorstudio.core.mixing.MixingModels ;
 import com.sandy.colorstudio.core.mixing.OptimalMixSearch ;
 import com.sandy.colorstudio.core.palette.ColorRef ;
-import com.sandy.colorstudio.core.palette.CustomPalette ;
 import com.sandy.colorstudio.core.palette.Ingredient ;
 import com.sandy.colorstudio.image.pipeline.ImageOp ;
 import com.sandy.colorstudio.image.pipeline.Pipeline ;
@@ -404,7 +404,7 @@ public class SessionDocument {
         Target target = null ;
         if( s.target() != null ) {
             SessionFile.TargetData d = s.target() ;
-            Target.Source source = parse( Target.Source.class, d.source(), Target.Source.WHEEL ) ;
+            Target.Source source = Prefs.parseEnum( Target.Source.class, d.source(), Target.Source.WHEEL ) ;
             if( source == Target.Source.WHEEL || d.hex() == null ) {
                 target = Target.atWheel( d.r(), d.theta(), d.lightness() ) ;
             }
@@ -429,10 +429,10 @@ public class SessionDocument {
         ViewSettings view = ViewSettings.DEFAULT ;
         if( s.view() != null ) {
             SessionFile.View d = s.view() ;
-            view = new ViewSettings( parse( FillMode.class, d.fillMode(), view.fillMode() ),
+            view = new ViewSettings( Prefs.parseEnum( FillMode.class, d.fillMode(), view.fillMode() ),
                                      d.fillStrength() > 0 ? d.fillStrength() : view.fillStrength(),
                                      d.labels(), d.gamut(),
-                                     parse( PaletteSort.class, d.paletteSort(), view.paletteSort() ),
+                                     Prefs.parseEnum( PaletteSort.class, d.paletteSort(), view.paletteSort() ),
                                      d.sliceLightness() > 0 ? d.sliceLightness() : view.sliceLightness() ) ;
         }
 
@@ -441,7 +441,7 @@ public class SessionDocument {
             SessionFile.Filter d = s.filter() ;
             Set<HueFamily> families = EnumSet.noneOf( HueFamily.class ) ;
             for( String n : d.families() == null ? List.<String>of() : d.families() ) {
-                HueFamily h = parse( HueFamily.class, n, null ) ;
+                HueFamily h = Prefs.parseEnum( HueFamily.class, n, null ) ;
                 if( h != null ) families.add( h ) ;
             }
             filter = new WheelFilter( d.name(), families, d.minR(), d.thetaFrom(), d.thetaTo() ) ;
@@ -644,16 +644,6 @@ public class SessionDocument {
         listeners.forEach( Runnable::run ) ;
     }
 
-    private static <E extends Enum<E>> E parse( Class<E> type, String name, E fallback ) {
-        if( name == null ) return fallback ;
-        try {
-            return Enum.valueOf( type, name ) ;
-        }
-        catch( IllegalArgumentException e ) {
-            return fallback ;
-        }
-    }
-
     private JFileChooser chooser( String title ) {
         JFileChooser chooser = new JFileChooser( lastDir() ) ;
         chooser.setDialogTitle( title ) ;
@@ -672,13 +662,11 @@ public class SessionDocument {
     }
 
     private File lastDir() {
-        File dir = new File( prefs.get( PREF_LAST_DIR, System.getProperty( "user.home" ) ) ) ;
-        return dir.isDirectory() ? dir : new File( System.getProperty( "user.home" ) ) ;
+        return Prefs.lastDir( prefs, PREF_LAST_DIR ) ;
     }
 
     private void rememberDir( File f ) {
-        File dir = f.getAbsoluteFile().getParentFile() ;
-        if( dir != null ) prefs.put( PREF_LAST_DIR, dir.getPath() ) ;
+        Prefs.rememberDir( prefs, PREF_LAST_DIR, f ) ;
     }
 
     private void error( String what, IOException e ) {

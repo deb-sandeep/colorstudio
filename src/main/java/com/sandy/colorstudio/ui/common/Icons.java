@@ -52,10 +52,19 @@ public final class Icons {
         return new GlyphIcon( g, size ) ;
     }
 
+    /** The action property that keeps the glyph {@link #withIcon} gave it. */
+    private static final String GLYPH_KEY = "Icons.glyph" ;
+
     /** Gives an action an icon, so menus show it next to the text and buttons can show it alone. */
     public static Action withIcon( Action a, Glyph g ) {
         a.putValue( Action.SMALL_ICON, of( g ) ) ;
+        a.putValue( GLYPH_KEY, g ) ;
         return a ;
+    }
+
+    /** The glyph {@link #withIcon} gave the action; null if it has none. */
+    public static Glyph glyphOf( Action a ) {
+        return (Glyph) a.getValue( GLYPH_KEY ) ;
     }
 
     /**

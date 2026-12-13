@@ -1,5 +1,6 @@
 package com.sandy.colorstudio.ui;
 
+import com.sandy.colorstudio.ui.common.Prefs ;
 import com.sandy.colorstudio.core.palette.CustomPalette ;
 import com.sandy.colorstudio.io.PaletteFile ;
 import com.sandy.colorstudio.model.StudioModel ;
@@ -201,13 +202,11 @@ public class PaletteDocument {
     }
 
     private File lastDir() {
-        File dir = new File( prefs.get( PREF_LAST_DIR, System.getProperty( "user.home" ) ) ) ;
-        return dir.isDirectory() ? dir : new File( System.getProperty( "user.home" ) ) ;
+        return Prefs.lastDir( prefs, PREF_LAST_DIR ) ;
     }
 
     private void rememberDir( File file ) {
-        File dir = file.getAbsoluteFile().getParentFile() ;
-        if( dir != null ) prefs.put( PREF_LAST_DIR, dir.getPath() ) ;
+        Prefs.rememberDir( prefs, PREF_LAST_DIR, file ) ;
     }
 
     private void error( String what, IOException e ) {

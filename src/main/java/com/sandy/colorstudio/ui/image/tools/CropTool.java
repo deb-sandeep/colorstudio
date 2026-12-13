@@ -9,7 +9,6 @@ import com.sandy.colorstudio.ui.image.GridOptions ;
 import com.sandy.colorstudio.ui.image.ImageCanvas ;
 
 import javax.swing.AbstractButton ;
-import javax.swing.BorderFactory ;
 import javax.swing.ButtonGroup ;
 import javax.swing.JButton ;
 import javax.swing.JCheckBox ;
@@ -528,16 +527,10 @@ public class CropTool implements CanvasTool {
 
             g.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF ) ;
             g.setStroke( new BasicStroke( 1f ) ) ;
-            g.setColor( grid.color() ) ;
-            for( int i = 1; i < grid.columns(); i++ ) {
-                int gx = (int) Math.round( c.getX() + c.getWidth() * i / grid.columns() ) ;
-                g.drawLine( gx, (int) c.getY(), gx, (int) c.getMaxY() - 1 ) ;
-            }
-            for( int i = 1; i < grid.rows(); i++ ) {
-                int gy = (int) Math.round( c.getY() + c.getHeight() * i / grid.rows() ) ;
-                g.drawLine( (int) c.getX(), gy, (int) c.getMaxX() - 1, gy ) ;
-            }
             int cx = (int) c.getX(), cy = (int) c.getY(), cw = (int) c.getWidth(), ch = (int) c.getHeight() ;
+            g.translate( cx, cy ) ;
+            grid.paint( g, cw, ch, 1f ) ;
+            g.translate( -cx, -cy ) ;
             g.setColor( new Color( 0, 0, 0, 160 ) ) ;
             g.drawRect( cx - 1, cy - 1, cw + 1, ch + 1 ) ;
             g.setColor( Color.WHITE ) ;
