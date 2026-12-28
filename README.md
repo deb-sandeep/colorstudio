@@ -20,7 +20,7 @@ recipe that matches it (ΔE 0.3).*
 
 ![Colour wheel with the lightness-slice fill and labels](docs/images/wheel-slice.png)
 
-- All 45 supply paints are placed on a wheel by **saturation (r)** and
+- All 50 supply paints are placed on a wheel by **saturation (r)** and
   **hue (θ)**, with six hue-family axes (Blue, Violet, Red, Orange, Yellow,
   Green). Hover for name · r · θ; click to select.
 - **Filters:** fuzzy name search, multi-select family pills, an `r ≥`
