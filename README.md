@@ -50,7 +50,15 @@ recipe that matches it (ΔE 0.3).*
 <img src="docs/images/palette.png" alt="Custom palette list" width="320" align="right">
 
 - Build a working palette from supply paints and your own mixes. Sort it by θ,
-  r or the order you added colours; drag to reorder.
+  r or a custom order: choose *custom* and drag the rows to arrange them.
+- Lay it out on a **physical palette** like your own, shown beside or below the
+  list. Drag colours into its wells (the same colour can go in several) and drop
+  mixes on its mixing areas. Placed colours are ticked in the list, and can be
+  hidden to see what is left. One palette can have several such layouts, saved in
+  its file.
+- Draw your own physical palettes, to scale, in the **palette designer**: body
+  parts, wells, mixing areas and thumb holes, as rectangles, ovals or circles, freehand or traced over a photo.
+  Designs are kept in `~/.colorstudio/physical-palettes`.
 - A mix row lists its recipe: each ingredient with its swatch and parts.
 - **Several palettes at once**, one tab each. The selected tab is the active
   palette that the wheel, gamut, search and commands use.

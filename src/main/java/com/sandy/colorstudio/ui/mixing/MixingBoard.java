@@ -70,6 +70,8 @@ class MixingBoard extends JComponent {
     private static final double ZONE_ARC       = 36 ;
     private static final double BOARD_ARC      = 44 ;
     private static final double INSET          = 22 ;    // board edge to wells and zone
+    private static final double SHORT          = 240 ;   // a lower board leaves out the wells' percentages
+    private static final double SHARE_LINE     = 16 ;
 
     /**
      * Where everything for one well is, recomputed on every paint and mouse
@@ -247,7 +249,9 @@ class MixingBoard extends JComponent {
 
         boolean anyMissing = false ;
         for( Ingredient g : ings ) anyMissing |= !model.getPalette().contains( g.ref() ) ;
-        double textBlock = anyMissing ? 64 : 50 ;
+        double less      = h < SHORT ? SHARE_LINE : 0 ;
+        double textBlock = ( anyMissing ? 64 : 50 ) - less ;
+        double reach     = Math.min( 38, cellW / 2 - 1 ) ;           // − and + stay inside their own cell
 
         List<WellLayout> wells = new ArrayList<>() ;
         for( int i = 0; i < slots; i++ ) {
@@ -257,11 +261,11 @@ class MixingBoard extends JComponent {
 
             double ty = cy + d / 2 + 4 ;
             Rectangle2D cell   = new Rectangle2D.Double( cx - cellW / 2, cy - d / 2 - 4, cellW, d + 8 + textBlock ) ;
-            Rectangle2D minus  = new Rectangle2D.Double( cx - 38, ty + 16, 18, 17 ) ;
-            Rectangle2D plus   = new Rectangle2D.Double( cx + 20, ty + 16, 18, 17 ) ;
+            Rectangle2D minus  = new Rectangle2D.Double( cx - reach, ty + 16, 18, 17 ) ;
+            Rectangle2D plus   = new Rectangle2D.Double( cx + reach - 18, ty + 16, 18, 17 ) ;
             Rectangle2D remove = new Rectangle2D.Double( cx + wellW / 2 - 10, cy - d / 2 - 6, 16, 16 ) ;
             Rectangle2D addPal = g != null && !model.getPalette().contains( g.ref() )
-                                 ? new Rectangle2D.Double( cx - 32, ty + 49, 64, 15 ) : null ;
+                                 ? new Rectangle2D.Double( cx - 32, ty + 49 - less, 64, 15 ) : null ;
             wells.add( new WellLayout( i, g, new Point2D.Double( cx, cy ), wellW, d, cell, minus, plus, remove, addPal ) ) ;
         }
 
@@ -374,11 +378,11 @@ class MixingBoard extends JComponent {
         paintStepButton( g, w.minus(), "−", ing.parts() > 1 ) ;
         paintStepButton( g, w.plus(),  "+", ing.parts() < MixingState.MAX_PARTS ) ;
         g.setColor( dim ) ;
-        centred( g, share + "%", cx, ty + 45 ) ;
+        if( getHeight() - 2.0 * PAD >= SHORT ) centred( g, share + "%", cx, ty + 45 ) ;
 
         if( w.addToPalette() != null ) {
             g.setColor( UiKeys.color( UiKeys.MIX_WARN_FOREGROUND ) ) ;
-            centred( g, "+ palette", cx, ty + 60 ) ;
+            centred( g, "+ palette", cx, w.addToPalette().getY() + 11 ) ;
         }
 
         if( w.index() == hovered ) {

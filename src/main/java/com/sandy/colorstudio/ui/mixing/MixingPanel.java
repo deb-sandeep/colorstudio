@@ -15,13 +15,12 @@ import javax.swing.JComboBox ;
 import javax.swing.JLabel ;
 import javax.swing.JList ;
 import javax.swing.JPanel ;
-import javax.swing.JScrollPane ;
 import java.awt.BorderLayout ;
 import java.awt.Component ;
 
 /**
- * Column 2, bottom left (beside the custom palette): the mixing pane. The board (wells and mixing zone) on
- * the left, the result and its explanation on the right. The header holds
+ * Column 2, bottom left (beside the custom palette): the mixing pane. The board (wells and mixing zone) has
+ * the full width, with the result as a footer under it. The header holds
  * the mixing model and Clear; the target strip and search sit above the board.
  */
 public class MixingPanel extends SectionPanel {
@@ -59,14 +58,10 @@ public class MixingPanel extends SectionPanel {
         addHeaderControl( modelBox ) ;
         addHeaderControl( clear ) ;
 
-        JScrollPane result = new JScrollPane( new ResultBlock( model ),
-                JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER ) ;
-        result.setBorder( null ) ;
-
         JPanel body = new JPanel( new BorderLayout() ) ;
         body.add( new TargetStrip( model, runner ), BorderLayout.NORTH ) ;
         body.add( new MixingBoard( model ), BorderLayout.CENTER ) ;
-        body.add( result,                   BorderLayout.EAST ) ;
+        body.add( new ResultBlock( model ), BorderLayout.SOUTH ) ;
         setBody( body ) ;
 
         sync( model ) ;

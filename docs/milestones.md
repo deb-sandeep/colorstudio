@@ -28,6 +28,7 @@ when a milestone starts or finishes.
 | M8  | Image II: operations pipeline          | Done (UI not yet run by hand) |
 | M9  | Image III: clusters and optimisation   | In progress |
 | M10 | Polish and acceptance                  | Not started |
+| M11 | Physical palettes                      | Done (drag and drop not yet run by hand) |
 
 ---
 
@@ -102,8 +103,8 @@ Notes:
 ## M3 — Custom palette and gamut
 
 - [x] `core.palette`: `ColorRef` (sealed: `PaintRef` | `MixRef`), `CustomPalette`
-- [x] `PaletteListPanel` + `PaletteCellRenderer`: header counts, sort by θ | r | added, × to remove
-- [x] Commands: add to palette, remove from palette, reorder (when sorted by "added")
+- [x] `PaletteListPanel` + `PaletteCellRenderer`: header counts, sort by θ | r | custom, × to remove
+- [x] Commands: add to palette, remove from palette, reorder (when sorted by "custom")
 - [x] Inspector "Add to palette" button (reads "In palette" and is disabled once added)
 - [x] Selection kept in sync across wheel, palette list and inspector
 - [x] `core.gamut.ConvexHull` + `Gamut.contains`; unit tests
@@ -132,7 +133,7 @@ Notes:
   shared actions in the Palette menu. The inspector button uses the same action and reads
   "In palette" once added.
 - **Palette list.** Click × or press Delete / Backspace to remove a row. Drag to reorder
-  only works with Sort: added.
+  only works with Sort: custom.
 - **Tests.** `ConvexHullTest`, `GamutTest`, `CustomPaletteTest`, `PaletteFileTest`,
   `PaletteEditingTest` (43 tests in all).
 - **Wheel gestures (added after M3).**
@@ -248,7 +249,7 @@ Notes:
 - **Drag and drop.**
   - Wheel → mixing pane or palette list.
   - Palette row → mixing pane.
-  - Palette row → palette list (reorder, Sort: added only).
+  - Palette row → palette list (reorder, Sort: custom only).
 - **Mix rows in the palette list (added after M4).** A mix row grows with its recipe: one
   line per ingredient, with a small swatch and its parts. The subline adds the strength when
   the mix is diluted. A mix whose name was made automatically from its recipe is titled
@@ -862,6 +863,34 @@ Notes:
 
 ---
 
+## M11 — Physical palettes
+
+- [x] `core.physical`: `PaletteDesign` (parts in mm: body, well, mixing area, hole), `Arrangement` (colours in wells, puddles), `DesignTemplates`
+- [x] `CustomPalette.arrangements`: several per palette, undoable, saved in the palette file
+- [x] `io.DesignFile`, `io.DesignLibrary`: the user's designs, one `.physical.json` each in `~/.colorstudio/physical-palettes`
+- [x] `ui.physical`: `PaletteRenderer`, `PhysicalView` + `ArrangementCanvas` beside or below the list, `PaletteDesigner`
+- [x] Mixing pane: the result is a footer, so the board has the full width
+
+Notes:
+- **Own copy.** An arrangement embeds its design (without the tracing photo), so a palette file stands
+  alone. Saving a design updates the active palette's arrangements that use it, as one undo step. Other
+  palettes get it from the physical palette menu, "Use the latest version of its design".
+- **Ids.** Designs and their parts keep their ids through edits, so colours stay in their wells. Paint
+  in a well that was deleted, or a puddle no longer on a mixing area, is dropped.
+- **Members only.** An arrangement only shows palette members. Dropping another colour in a well adds it
+  to the palette in the same undo step; removing a colour from the palette empties its wells.
+- **Ticks.** With the physical view on, the list ticks (or hides, if asked) the colours on the arrangement
+  being shown, not on the palette's other arrangements.
+- **Dragging.** Well to well moves (swapping with what is there), Alt copies. Mixing areas take only mixes.
+- **Designer.** Crosshairs, and parts being drawn, moved or resized, snap to the sides and centres of
+  other parts (6 px), before the 1 mm grid. Align works on the box around the selection; same width /
+  height follow the part selected first; distribute makes the gaps equal. A drawn part takes the shape
+  of the last of its kind drawn or changed, or the one set in "Draw as". A circle stays round when resized.
+- **File format.** `arrangements` is an optional field, written only if there are any; the version stays 1.
+  An older Color Studio opens such a file but loses the arrangements if it saves it.
+
+---
+
 ## Decisions
 
 | Date       | Decision |
@@ -915,11 +944,11 @@ Notes:
 ```
 colorstudio
 ├── colorwheel   wheel maths + existing PNG export (WheelGeometry, WheelColorModel, WheelMapper, HueFamily, layers, palette = supply)
-├── core         domain + maths, no Swing: color, palette, mixing, gamut
+├── core         domain + maths, no Swing: color, palette, physical, mixing, gamut
 ├── model        StudioModel, MixingState, Target, Selection, ViewSettings; event; command
-├── io           Jackson DTOs: PaletteFile, SessionFile, Migrations
+├── io           Jackson DTOs: PaletteFile, SessionFile, DesignFile, DesignLibrary, Migrations
 ├── image        no model/ui imports: ImageDocument, pipeline, region, filter, sampling, analysis
-└── ui           StudioFrame, actions, theme, common, wheel(+layers), image(+tools), mixing, inspector, palette
+└── ui           StudioFrame, actions, theme, common, wheel(+layers), image(+tools), mixing, inspector, palette, physical
 ```
 
 Dependency rules: `colorwheel ← core ← model ← ui`; `io → core`; `image → colorwheel, core.color` only.

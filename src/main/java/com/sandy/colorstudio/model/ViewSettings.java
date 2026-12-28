@@ -36,7 +36,11 @@ public record ViewSettings( FillMode fillMode, double fillStrength, boolean show
     public enum PaletteSort {
         THETA( "θ" ),
         R    ( "r" ),
-        ADDED( "added" ) ;
+        /**
+         * The palette's own stored order: new colours go at the end, and rows can be dragged.
+         * Sessions store the constant's name, so it keeps its original one.
+         */
+        ADDED( "custom" ) ;
 
         private final String label ;
 

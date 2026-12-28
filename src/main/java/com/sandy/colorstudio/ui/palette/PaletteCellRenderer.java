@@ -20,6 +20,7 @@ import javax.swing.UIManager ;
 import java.awt.BorderLayout ;
 import java.awt.Color ;
 import java.awt.Component ;
+import java.util.function.Predicate ;
 
 /**
  * One palette row:
@@ -36,6 +37,7 @@ import java.awt.Component ;
  * row grows with its recipe. Its title is the name the user typed; a name
  * made automatically from the recipe would only repeat the lines below,
  * so such mixes are titled "Custom mix".
+ * A ✓ before the × marks a colour that is on the physical palette being shown.
  * The × removes the colour (see {@link PaletteListPanel}, which owns the
  * click handling; a renderer can't receive clicks).
  */
@@ -48,16 +50,21 @@ class PaletteCellRenderer implements ListCellRenderer<ColorRef> {
     private static final int INGREDIENT_SWATCH = 11 ;
 
     private final StudioModel model ;
+    private final Predicate<ColorRef> placed ;
 
     private final JPanel row     = new JPanel( new BorderLayout( 10, 0 ) ) ;
     private final JLabel swatch  = new JLabel() ;
     private final JLabel name    = new JLabel() ;
     private final JLabel subline = new JLabel() ;
     private final JLabel remove  = new JLabel( "×", JLabel.CENTER ) ;
+    private final JLabel check   = new JLabel( "✓" ) ;
     private final JPanel recipe  = new JPanel() ;
 
-    PaletteCellRenderer( StudioModel model ) {
-        this.model = model ;
+    /** @param placed true for a colour to mark as being on the physical palette */
+    PaletteCellRenderer( StudioModel model, Predicate<ColorRef> placed ) {
+        this.model  = model ;
+        this.placed = placed ;
+        check.putClientProperty( FlatClientProperties.STYLE_CLASS, "h3" ) ;
 
         subline.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
         remove .putClientProperty( FlatClientProperties.STYLE_CLASS, "large" ) ;
@@ -79,7 +86,11 @@ class PaletteCellRenderer implements ListCellRenderer<ColorRef> {
         row.setBorder( BorderFactory.createEmptyBorder( 5, 10, 5, 10 ) ) ;
         row.add( top( swatch ), BorderLayout.WEST ) ;
         row.add( text,          BorderLayout.CENTER ) ;
-        row.add( top( remove ), BorderLayout.EAST ) ;
+        JPanel marks = new JPanel( new BorderLayout( 4, 0 ) ) ;
+        marks.setOpaque( false ) ;
+        marks.add( check,  BorderLayout.WEST ) ;
+        marks.add( remove, BorderLayout.EAST ) ;
+        row.add( top( marks ),  BorderLayout.EAST ) ;
     }
 
     @Override
@@ -108,6 +119,8 @@ class PaletteCellRenderer implements ListCellRenderer<ColorRef> {
         name.setForeground( fg ) ;
         subline.setForeground( dim ) ;
         remove.setForeground( dim ) ;
+        check.setVisible( placed.test( ref ) ) ;
+        check.setForeground( selected ? fg : UIManager.getColor( "Component.accentColor" ) ) ;
 
         recipe.removeAll() ;
         recipe.setVisible( def != null ) ;

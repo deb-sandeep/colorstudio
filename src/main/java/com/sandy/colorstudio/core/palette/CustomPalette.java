@@ -1,5 +1,7 @@
 package com.sandy.colorstudio.core.palette;
 
+import com.sandy.colorstudio.core.physical.Arrangement ;
+
 import java.util.ArrayDeque ;
 import java.util.ArrayList ;
 import java.util.Collection ;
@@ -24,14 +26,19 @@ import java.util.Set ;
  * members too, but may have been removed). Definitions no member needs are
  * dropped automatically, so removing a mix and undoing it is exact.
  *
+ * It also holds its {@code arrangements}: the members laid out on physical
+ * palettes. They only ever show members, so a colour removed from the
+ * palette leaves every well and puddle it was in.
+ *
  * Immutable: every edit returns a new palette, which makes undo a matter of
  * keeping the old value. The palette's name is not part of it: the name
  * comes from the file and is not something undo should change.
  *
  * @param members colour refs, no duplicates, in insertion order
  * @param mixes   mix definitions by id
+ * @param arrangements layouts on physical palettes, in the order they were made
  */
-public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
+public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes, List<Arrangement> arrangements ) {
 
     public static final CustomPalette EMPTY = new CustomPalette( List.of() ) ;
 
@@ -41,6 +48,11 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
 
     public CustomPalette( List<ColorRef> members ) {
         this( members, Map.of() ) ;
+    }
+
+    /** With no physical arrangements. */
+    public CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
+        this( members, mixes, List.of() ) ;
     }
 
     public CustomPalette {
@@ -54,6 +66,11 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
             }
         }
         mixes = reachable( members, mixes ) ;
+        Set<ColorRef> known = Set.copyOf( members ) ;
+        arrangements = arrangements.stream().map( a -> a.keeping( known::contains ) ).toList() ;
+        if( arrangements.stream().map( Arrangement::id ).distinct().count() != arrangements.size() ) {
+            throw new IllegalArgumentException( "Two arrangements share an id" ) ;
+        }
     }
 
     public boolean contains( ColorRef ref ) {
@@ -124,7 +141,7 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
         }
         List<ColorRef> list = new ArrayList<>( members ) ;
         list.add( ref ) ;
-        return new CustomPalette( list, mixes ) ;
+        return new CustomPalette( list, mixes, arrangements ) ;
     }
 
     /**
@@ -143,7 +160,7 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
         list.add( mix.ref() ) ;
         Map<String, Mix> defs = new HashMap<>( mixes ) ;
         defs.put( mix.id(), mix ) ;
-        return new CustomPalette( list, defs ) ;
+        return new CustomPalette( list, defs, arrangements ) ;
     }
 
     /**
@@ -162,7 +179,7 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
         missing.remove( mix.ref() ) ;
         if( at < 0 ) list.addAll( missing ) ;
         else         list.addAll( at, missing ) ;
-        return new CustomPalette( list, defs ) ;
+        return new CustomPalette( list, defs, arrangements ) ;
     }
 
     /** True if the mix uses {@code id}, directly or through mixes it uses. */
@@ -180,7 +197,7 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
         if( !contains( ref ) ) return this ;
         List<ColorRef> list = new ArrayList<>( members ) ;
         list.remove( ref ) ;
-        return new CustomPalette( list, mixes ) ;
+        return new CustomPalette( list, mixes, arrangements ) ;
     }
 
     /**
@@ -192,7 +209,30 @@ public record CustomPalette( List<ColorRef> members, Map<String, Mix> mixes ) {
         List<ColorRef> list = new ArrayList<>( members ) ;
         ColorRef ref = list.remove( from ) ;
         list.add( Math.max( 0, Math.min( list.size(), to ) ), ref ) ;
-        return new CustomPalette( list, mixes ) ;
+        return new CustomPalette( list, mixes, arrangements ) ;
+    }
+
+    // ---------------- Physical arrangements ----------------
+
+    public Optional<Arrangement> arrangement( String id ) {
+        return arrangements.stream().filter( a -> a.id().equals( id ) ).findFirst() ;
+    }
+
+    /** Replaces the arrangement with the same id, or adds it at the end. */
+    public CustomPalette withArrangement( Arrangement a ) {
+        List<Arrangement> list = new ArrayList<>( arrangements ) ;
+        list.replaceAll( old -> old.id().equals( a.id() ) ? a : old ) ;
+        if( arrangement( a.id() ).isEmpty() ) list.add( a ) ;
+        return new CustomPalette( members, mixes, list ) ;
+    }
+
+    public CustomPalette withoutArrangement( String id ) {
+        return new CustomPalette( members, mixes, arrangements.stream().filter( a -> !a.id().equals( id ) ).toList() ) ;
+    }
+
+    /** No colours and no mixes; the physical palettes stay, empty. */
+    public CustomPalette cleared() {
+        return new CustomPalette( List.of(), Map.of(), arrangements ) ;
     }
 
     // ---------------- Invariants ----------------

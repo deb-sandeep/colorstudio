@@ -24,6 +24,8 @@ import com.sandy.colorstudio.core.palette.ColorRef ;
 import com.sandy.colorstudio.core.palette.CustomPalette ;
 import com.sandy.colorstudio.core.palette.Ingredient ;
 import com.sandy.colorstudio.core.palette.Mix ;
+import com.sandy.colorstudio.core.physical.Arrangement ;
+import com.sandy.colorstudio.core.physical.PaletteDesign ;
 import com.sandy.colorstudio.model.command.CommandStack ;
 import com.sandy.colorstudio.model.command.PaletteEditCommand ;
 import com.sandy.colorstudio.model.event.ModelEvent ;
@@ -282,15 +284,45 @@ public class StudioModel {
         editPalette( "Remove " + displayName( ref ), p -> p.withRemoved( ref ) ) ;
     }
 
-    /** Undoable: empties the palette (members and mixes), keeping its name and file. Does nothing if it is empty. */
+    /** Undoable: empties the palette (members and mixes), keeping its name, file and (emptied) physical palettes. Does nothing if it is empty. */
     public void clearPalette() {
-        editPalette( "Clear palette", p -> CustomPalette.EMPTY ) ;
+        editPalette( "Clear palette", CustomPalette::cleared ) ;
     }
 
-    /** Undoable: moves a member within the insertion order. */
+    /** Undoable: moves a member within the palette's stored (custom) order. */
     public void movePaletteMember( int from, int to ) {
         if( from < 0 || from >= palette.size() ) return ;
         editPalette( "Move " + displayName( palette.members().get( from ) ), p -> p.withMoved( from, to ) ) ;
+    }
+
+    // ---------------- Physical arrangements ----------------
+
+    /** Undoable: adds an arrangement to the palette, or replaces the one with its id. */
+    public void putArrangement( String commandName, Arrangement a ) {
+        editPalette( commandName, p -> p.withArrangement( a ) ) ;
+    }
+
+    /** Undoable: takes an arrangement off the palette. Its colours stay in the palette. */
+    public void removeArrangement( String id ) {
+        palette.arrangement( id ).ifPresent( a ->
+                editPalette( "Remove " + a.name(), p -> p.withoutArrangement( id ) ) ) ;
+    }
+
+    /** Undoable: places a colour on an arrangement; one that isn't in the palette yet joins it, in the same step. */
+    public void placeOnArrangement( String id, ColorRef ref, UnaryOperator<Arrangement> edit ) {
+        if( describe( ref.id() ).isEmpty() ) return ;
+        palette.arrangement( id ).ifPresent( a ->
+                editPalette( "Place " + displayName( ref ), p -> p.withAdded( ref ).withArrangement( edit.apply( a ) ) ) ) ;
+    }
+
+    /** Undoable, one step: gives every arrangement of the active palette on this design its new version. */
+    public void updateDesign( PaletteDesign design ) {
+        editPalette( "Update design " + design.name(), p -> {
+            for( Arrangement a : p.arrangements() ) {
+                if( a.design().id().equals( design.id() ) ) p = p.withArrangement( a.withDesign( design ) ) ;
+            }
+            return p ;
+        } ) ;
     }
 
     /** Name to show for a colour: a paint's name, a mix's given name. */

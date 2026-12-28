@@ -12,6 +12,7 @@ import javax.swing.JOptionPane ;
 import javax.swing.JPopupMenu ;
 import java.awt.Toolkit ;
 import java.awt.datatransfer.StringSelection ;
+import java.util.List ;
 
 /**
  * What can be done to one colour (paint or mix): the right-click menu used
@@ -55,6 +56,11 @@ public class ColorMenu {
     }
 
     public void show( String id, JComponent invoker, int x, int y ) {
+        show( id, invoker, x, y, List.of() ) ;
+    }
+
+    /** @param first items for the place the colour is in (e.g. its well), above the colour's own */
+    public void show( String id, JComponent invoker, int x, int y, List<JMenuItem> first ) {
         ColorInfo info = model.describe( id ).orElse( null ) ;
         if( info == null ) return ;
         model.setSelection( id ) ;
@@ -65,6 +71,8 @@ public class ColorMenu {
         JPopupMenu menu = new JPopupMenu() ;
         menu.add( heading( info.name() + "  ·  " + hex + ( info.isMix() ? "  ·  mix" : "" ) ) ) ;
         menu.addSeparator() ;
+        first.forEach( menu::add ) ;
+        if( !first.isEmpty() ) menu.addSeparator() ;
 
         if( model.isInPalette( id ) ) {
             menu.add( item( "Remove from palette", () -> model.removeFromPalette( ref ) ) ) ;
@@ -115,7 +123,7 @@ public class ColorMenu {
         return h ;
     }
 
-    private static JMenuItem item( String text, Runnable run ) {
+    public static JMenuItem item( String text, Runnable run ) {
         JMenuItem i = new JMenuItem( text ) ;
         i.addActionListener( e -> run.run() ) ;
         return i ;

@@ -1,5 +1,6 @@
 package com.sandy.colorstudio.ui;
 
+import com.sandy.colorstudio.io.DesignLibrary ;
 import com.sandy.colorstudio.io.SessionFile ;
 import com.sandy.colorstudio.model.StudioModel ;
 import com.sandy.colorstudio.model.event.ModelEvent ;
@@ -68,6 +69,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     private static final double COL1_FRACTION   = 0.40 ;
     private static final int    COL3_WIDTH      = 320 ;
     private static final int    INSPECTOR_HEIGHT = 150 ;
+    private static final int    MIXING_KEEPS     = 400 ;   // px
 
     // Rebuilt whenever panels are shown or hidden; null while one side of the split is hidden
     private JSplitPane outerSplit ;   // column 1 | column 2
@@ -128,7 +130,9 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         panels.put( StudioPanel.INSPECTOR,    new InspectorPanel( model, actions ) ) ;
         panels.put( StudioPanel.IMAGE,        imagePanel ) ;
         panels.put( StudioPanel.MIXING,       new MixingPanel( model, search ) ) ;
-        panels.put( StudioPanel.PALETTE,      new PaletteListPanel( model, actions, paletteDoc::close ) ) ;
+        PaletteListPanel palettePanel = new PaletteListPanel( model, actions, paletteDoc::close, DesignLibrary.inHome() ) ;
+        palettePanel.setWiden( this::widenPalette ) ;
+        panels.put( StudioPanel.PALETTE,      palettePanel ) ;
 
         // A panel out of the window misses the theme switch: refresh it when it comes back
         themes.addListener( t -> {
@@ -146,7 +150,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         autosave = new Autosave( sessionDoc ) ;
         autosave.addStatusListener( status::showMessage ) ;
         imagePanel.addStatusListener( status::showMessage ) ;
-        setJMenuBar( new StudioMenuBar( actions, imagePanel.buildMenu(), autosave.buildMenu( this ) ) ) ;
+        setJMenuBar( new StudioMenuBar( actions, imagePanel.buildMenu(), autosave.buildMenu( this ), palettePanel.buildPhysicalMenu() ) ) ;
         setContentPane( content ) ;
 
         showDocument() ;
@@ -406,6 +410,16 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
             image = (double) col2Split.getDividerLocation() / col2Split.getHeight() ;
         }
         sizes = new Sizes( col1, col3, insp, image ) ;
+    }
+
+    /** Gives the palette more (or less) of its row, for its physical view; the mixing pane keeps a usable width. */
+    private void widenPalette( int by ) {
+        rememberSizes() ;
+        int row  = innerSplit != null ? innerSplit.getWidth() : outerHoldsPaletteOnly() ? outerSplit.getWidth() : 0 ;
+        int most = row > 0 ? Math.max( COL3_WIDTH, row - MIXING_KEEPS ) : Integer.MAX_VALUE ;
+        sizes = new Sizes( sizes.column1Fraction(), Math.max( COL3_WIDTH, Math.min( most, sizes.column3Width() + by ) ),
+                           sizes.inspectorHeight(), sizes.imageFraction() ) ;
+        sizeColumns() ;
     }
 
     /** Puts the remembered sizes (from the session, or the defaults) on the splits that are showing. */

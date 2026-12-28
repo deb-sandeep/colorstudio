@@ -38,7 +38,7 @@ public final class Icons {
         UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE,
         GRID, CROP, FREEFORM, ROTATE, OPTIONS, SKETCH, FADE,
         BLUR, PIXELATE, LASSO, BLUR_REGION, PIXELATE_REGION, CLEAR_SELECTION, UNDO_ALL,
-        PERSPECTIVE
+        PERSPECTIVE, PHYSICAL_PALETTE, SPLIT_RIGHT, SPLIT_BELOW, EDIT, HIDE
     }
 
     private Icons() {}
@@ -480,6 +480,29 @@ public final class Icons {
                 g.draw( new Line2D.Double( 8, 6.5, 5.5, 14.5 ) ) ;
                 g.draw( new Line2D.Double( 8, 6.5, 10.5, 14.5 ) ) ;
                 g.draw( new Line2D.Double( 8, 6.5, 14.5, 14.5 ) ) ;
+                break ;
+            case PHYSICAL_PALETTE:   // a slab with wells over a mixing area
+                g.draw( new RoundRectangle2D.Double( 1.5, 2.5, 13, 11, 3, 3 ) ) ;
+                for( int i = 0; i < 3; i++ ) g.fill( new Ellipse2D.Double( 3.4 + i * 3.4, 4.6, 2.4, 2.4 ) ) ;
+                g.draw( new RoundRectangle2D.Double( 4, 9, 8, 2.2, 1.5, 1.5 ) ) ;
+                break ;
+            case SPLIT_RIGHT:
+                g.draw( new RoundRectangle2D.Double( 1.5, 2.5, 13, 11, 2, 2 ) ) ;
+                g.fill( new Rectangle2D.Double( 8, 2.5, 6.5, 11 ) ) ;
+                break ;
+            case SPLIT_BELOW:
+                g.draw( new RoundRectangle2D.Double( 1.5, 2.5, 13, 11, 2, 2 ) ) ;
+                g.fill( new Rectangle2D.Double( 1.5, 8, 13, 5.5 ) ) ;
+                break ;
+            case HIDE:            // an eye struck through
+                g.draw( new java.awt.geom.QuadCurve2D.Double( 1.5, 8, 8, 1.5, 14.5, 8 ) ) ;
+                g.draw( new java.awt.geom.QuadCurve2D.Double( 1.5, 8, 8, 14.5, 14.5, 8 ) ) ;
+                g.fill( new Ellipse2D.Double( 6.2, 6.2, 3.6, 3.6 ) ) ;
+                g.draw( new Line2D.Double( 3, 13.5, 13, 2.5 ) ) ;
+                break ;
+            case EDIT:            // a pencil
+                polyline( g, 2.5, 13.5, 3.2, 10.3, 10.8, 2.7, 13.3, 5.2, 5.7, 12.8, 2.5, 13.5 ) ;
+                g.draw( new Line2D.Double( 9, 4.5, 11.5, 7 ) ) ;
                 break ;
             case GRID:            // a frame split into thirds
                 g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 2, 2 ) ) ;

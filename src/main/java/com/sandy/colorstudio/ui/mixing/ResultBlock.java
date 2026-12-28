@@ -18,58 +18,62 @@ import javax.swing.JButton ;
 import javax.swing.JComponent ;
 import javax.swing.JLabel ;
 import javax.swing.JPanel ;
+import javax.swing.JPopupMenu ;
+import javax.swing.JTextArea ;
 import javax.swing.JTextField ;
+import javax.swing.UIManager ;
 import javax.swing.event.DocumentEvent ;
 import javax.swing.event.DocumentListener ;
 import java.awt.BorderLayout ;
 import java.awt.Color ;
 import java.awt.Component ;
 import java.awt.Dimension ;
+import java.awt.event.ComponentAdapter ;
+import java.awt.event.ComponentEvent ;
 import java.util.Locale ;
 import java.util.Optional ;
 
 /**
- * The live mix's result, beside the board:
+ * The live mix's result, a footer under the board:
  * <pre>
- *  ■■  [ name of the mix          ]
- *  ■■  #6B5A63 · r 0.21 · θ -54° · Violet
- *
- *  Muted violet, darker than Ultramarine. The hues
- *  partly cancel, so it is duller than its paints.
- *  Why? ▸   (hue, saturation, lightness, supply recipe)
- *
- *  [ Add to palette (+1 source) ]  [ Locate on wheel ]
+ *  ■■  [ name of the mix    ]   Muted violet, darker than Ultramarine. The hues    ✓ + ◎
+ *  ■■  #6B5A63 · r 0.21 · θ -54°   partly cancel, so it is duller than its paints.  Why? ▾
  * </pre>
+ * In a narrow pane the explanation moves to its own line underneath.
+ * "Why?" opens the full explanation: hue, saturation, lightness, supply recipe.
  */
 class ResultBlock extends JPanel {
 
-    static final int WIDTH = 310 ;
+    /** From this width the explanation fits beside the name. */
+    private static final int WIDE       = 640 ;
+    private static final int NAME_WIDTH = 230 ;
 
     private final StudioModel model ;
 
     private final JLabel     swatch   = new JLabel() ;
     private final JTextField name     = new JTextField() ;
     private final JLabel     values   = new JLabel() ;
-    private final JLabel     summary  = new JLabel() ;
+    private final JTextArea  summary  = new JTextArea() ;
     private final JButton    why      = new JButton() ;
-    private final JLabel     details  = new JLabel() ;
     private final JLabel     status   = new JLabel() ;
     private final JButton    add      = new JButton() ;
     private final JButton    update   = new JButton() ;
     private final JButton    locate   = new JButton( "Locate on wheel" ) ;
 
-    private boolean showDetails ;
+    private final JPanel     head     = new JPanel( new BorderLayout( 12, 6 ) ) ;
+    private final JPanel     nameCol  = new JPanel() ;
+
+    private Boolean wide ;      // null until first laid out
+    private String  explanation = "" ;
     private boolean syncing ;
     private Color   liveColour = Color.GRAY ;
 
     ResultBlock( StudioModel model ) {
         this.model = model ;
-        setLayout( new BoxLayout( this, BoxLayout.Y_AXIS ) ) ;
-        setBorder( BorderFactory.createEmptyBorder( 10, 12, 10, 12 ) ) ;
-        setPreferredSize( new Dimension( WIDTH, 300 ) ) ;
-        setMinimumSize( new Dimension( WIDTH, 200 ) ) ;
+        setLayout( new BorderLayout() ) ;
 
-        swatch.setIcon( new SwatchIcon( 56, () -> liveColour, SwatchIcon.Shape.ROUNDED_SQUARE ) ) ;
+        swatch.setIcon( new SwatchIcon( 44, () -> liveColour, SwatchIcon.Shape.ROUNDED_SQUARE ) ) ;
+        swatch.setVerticalAlignment( JLabel.TOP ) ;
         name.putClientProperty( FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true ) ;
         name.setToolTipText( "Name for the mix; leave empty for one made from the recipe. "
                              + "Press Enter to rename the saved mix being edited." ) ;
@@ -81,14 +85,17 @@ class ResultBlock extends JPanel {
         } ) ;
 
         values .putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
-        details.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
+        summary.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
         status .putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
 
         why.putClientProperty( FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS ) ;
         why.setMargin( new java.awt.Insets( 0, 0, 0, 0 ) ) ;
         why.addActionListener( e -> {
-            showDetails = !showDetails ;
-            refresh() ;
+            JPopupMenu popup = new JPopupMenu() ;
+            JLabel text = new JLabel( "<html><div style='width:300px'>" + explanation + "</div></html>" ) ;
+            text.setBorder( BorderFactory.createEmptyBorder( 8, 12, 8, 12 ) ) ;
+            popup.add( text ) ;
+            popup.show( why, why.getWidth() - popup.getPreferredSize().width, -popup.getPreferredSize().height ) ;   // above: this is the pane's foot
         } ) ;
 
         add   .addActionListener( e -> model.addLiveMixToPalette() ) ;
@@ -99,42 +106,82 @@ class ResultBlock extends JPanel {
         Icons.iconOnly( add,    Glyph.ADD_TO_PALETTE ) ;
         Icons.iconOnly( locate, Glyph.LOCATE ) ;
 
-        JPanel nameCol = new JPanel() ;
+        summary.setEditable( false ) ;
+        summary.setFocusable( false ) ;
+        summary.setOpaque( false ) ;
+        summary.setLineWrap( true ) ;
+        summary.setWrapStyleWord( true ) ;
+        summary.setBorder( null ) ;
+        why.setText( "Why?" ) ;
+        why.setFocusable( false ) ;
+
         nameCol.setLayout( new BoxLayout( nameCol, BoxLayout.Y_AXIS ) ) ;
         nameCol.setOpaque( false ) ;
         nameCol.add( left( name ) ) ;
-        nameCol.add( Box.createVerticalStrut( 6 ) ) ;
+        nameCol.add( Box.createVerticalStrut( 3 ) ) ;
         nameCol.add( left( values ) ) ;
+        nameCol.add( left( status ) ) ;
 
-        JPanel head = new JPanel( new BorderLayout( 10, 0 ) ) ;
-        head.setOpaque( false ) ;
-        head.add( swatch,  BorderLayout.WEST ) ;
-        head.add( nameCol, BorderLayout.CENTER ) ;
-        head.setMaximumSize( new Dimension( Integer.MAX_VALUE, 64 ) ) ;
-
-        JPanel buttons = new JPanel( new java.awt.FlowLayout( java.awt.FlowLayout.RIGHT, 4, 0 ) ) ;
+        JPanel buttons = new JPanel( new java.awt.FlowLayout( java.awt.FlowLayout.RIGHT, 2, 0 ) ) ;
         buttons.setOpaque( false ) ;
+        buttons.add( why ) ;
         buttons.add( update ) ;
         buttons.add( add ) ;
         buttons.add( locate ) ;
-        buttons.setMaximumSize( new Dimension( WIDTH - 24, 110 ) ) ;
 
-
-        add( left( head ) ) ;
-        add( Box.createVerticalStrut( 12 ) ) ;
-        add( left( summary ) ) ;
-        add( Box.createVerticalStrut( 4 ) ) ;
-        add( left( why ) ) ;
-        add( left( details ) ) ;
-        add( Box.createVerticalGlue() ) ;
-        add( left( status ) ) ;
-        add( Box.createVerticalStrut( 6 ) ) ;
-        add( left( buttons ) ) ;
+        head.setOpaque( false ) ;
+        head.add( swatch,  BorderLayout.WEST ) ;
+        head.add( buttons, BorderLayout.EAST ) ;
+        add( head, BorderLayout.CENTER ) ;
+        arrange( false ) ;
+        addComponentListener( new ComponentAdapter() {
+            @Override public void componentResized( ComponentEvent e ) { arrange( getWidth() >= WIDE ) ; }
+        } ) ;
 
         refresh() ;
         model.addListener( e -> {
             if( e instanceof ModelEvent.MixingChanged || e instanceof ModelEvent.PaletteChanged ) refresh() ;
         } ) ;
+    }
+
+    /** The explanation beside the name when there is room, else on its own line. */
+    private void arrange( boolean nowWide ) {
+        if( wide != null && wide == nowWide ) return ;
+        wide = nowWide ;
+        remove( summary ) ;
+        nameCol.setPreferredSize( null ) ;
+        summary.setPreferredSize( null ) ;
+        int line = summary.getFontMetrics( summary.getFont() ).getHeight() ;
+        if( nowWide ) {
+            JPanel both = new JPanel( new BorderLayout( 14, 0 ) ) ;
+            both.setOpaque( false ) ;
+            nameCol.setPreferredSize( new Dimension( NAME_WIDTH, nameCol.getPreferredSize().height ) ) ;
+            both.add( nameCol, BorderLayout.WEST ) ;
+            both.add( summary, BorderLayout.CENTER ) ;
+            summary.setPreferredSize( new Dimension( 100, 3 * line ) ) ;
+            replaceMiddle( both ) ;
+        }
+        else {
+            replaceMiddle( nameCol ) ;
+            summary.setPreferredSize( new Dimension( 100, 2 * line ) ) ;
+            add( summary, BorderLayout.SOUTH ) ;
+        }
+        revalidate() ;
+        repaint() ;
+    }
+
+    private void replaceMiddle( JComponent c ) {
+        Component old = ( (BorderLayout) head.getLayout() ).getLayoutComponent( BorderLayout.CENTER ) ;
+        if( old != null ) head.remove( old ) ;
+        head.add( c, BorderLayout.CENTER ) ;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI() ;
+        setBorder( BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder( 1, 0, 0, 0, UIManager.getColor( "Component.borderColor" ) ),
+                BorderFactory.createEmptyBorder( 7, 12, 7, 10 ) ) ) ;
     }
 
     private static <T extends JComponent> T left( T c ) {
@@ -167,10 +214,9 @@ class ResultBlock extends JPanel {
 
         if( !has ) {
             values .setText( "No mix yet" ) ;
-            summary.setText( html( "Put colours in the wells and their mix appears in the mixing zone and on the wheel." ) ) ;
+            summary.setText( "Put colours in the wells and their mix appears in the mixing zone and on the wheel." ) ;
             why    .setVisible( false ) ;
-            details.setVisible( false ) ;
-            status .setText( " " ) ;
+            status .setVisible( false ) ;
             add    .setText( "Add to palette" ) ;
             add    .setEnabled( false ) ;
             update .setVisible( false ) ;
@@ -183,11 +229,9 @@ class ResultBlock extends JPanel {
                                        Math.round( c.theta() ), HueFamily.of( c.theta() ).getDisplayName() ) ) ;
 
         MixExplainer.Explanation ex = model.explainLiveMix().orElse( null ) ;
-        summary.setText( html( ex == null ? "" : ex.summary() ) ) ;
-        why.setText( showDetails ? "Why? ▾" : "Why? ▸" ) ;
+        summary.setText( ex == null ? "" : ex.summary() ) ;
         why.setVisible( ex != null ) ;
-        details.setVisible( showDetails && ex != null ) ;
-        if( ex != null ) details.setText( html( "• " + String.join( "<br>• ", ex.details() ) ) ) ;
+        explanation = ex == null ? "" : ex.summary() + "<br><br>• " + String.join( "<br>• ", ex.details() ) ;
 
         Optional<Mix> existing = model.liveMixInPalette() ;
         Optional<Mix> edited   = model.getEditedMix() ;
@@ -211,7 +255,7 @@ class ResultBlock extends JPanel {
             add.setToolTipText( existing.isPresent()
                                 ? "\"" + existing.get().name() + "\" already has this recipe. Change the parts, strength or model to save a new mix."
                                 : "Keep \"" + editedName + "\" as it is and add this as another mix" ) ;
-            status.setText( html( "Editing <b>" + editedName + "</b> · " + ( changed ? "changed, not saved" : "no changes" ) ) ) ;
+            status.setText( "Editing " + editedName + " · " + ( changed ? "changed, not saved" : "no changes" ) ) ;
         }
         else if( existing.isPresent() ) {
             add.setText( "In palette" ) ;
@@ -227,16 +271,14 @@ class ResultBlock extends JPanel {
             add.setToolTipText( sources == 0 ? "Save this mix in the custom palette"
                                 : "Save this mix, and the " + sources + " colour" + ( sources == 1 ? "" : "s" )
                                   + " it uses that are not in the palette yet, in one undoable step" ) ;
-            status.setText( model.getMixingModel().displayName() + " model" ) ;
+            status.setText( "" ) ;
         }
+        status.setVisible( !status.getText().isEmpty() ) ;
+        status.setToolTipText( status.getText() ) ;
         locate.setEnabled( true ) ;
     }
 
     private static String ellipsize( String s, int max ) {
         return s.length() <= max ? s : s.substring( 0, max - 1 ) + "…" ;
-    }
-
-    private static String html( String text ) {
-        return "<html><div style='width:" + ( WIDTH - 90 ) + "px'>" + text + "</div></html>" ;
     }
 }

@@ -18,12 +18,19 @@ import com.sandy.colorstudio.ui.common.Icons ;
 import com.sandy.colorstudio.ui.common.Icons.Glyph ;
 import com.sandy.colorstudio.ui.common.PlaceholderBody ;
 import com.sandy.colorstudio.ui.common.SectionPanel ;
+import com.sandy.colorstudio.ui.physical.PhysicalView ;
+import com.sandy.colorstudio.io.DesignLibrary ;
 
 import javax.swing.Action ;
 import javax.swing.BorderFactory ;
 import javax.swing.DefaultListModel ;
 import javax.swing.DropMode ;
 import javax.swing.JButton ;
+import javax.swing.JCheckBoxMenuItem ;
+import javax.swing.JMenu ;
+import javax.swing.JSplitPane ;
+import javax.swing.JToggleButton ;
+import javax.swing.SwingUtilities ;
 import javax.swing.JComboBox ;
 import javax.swing.JComponent ;
 import javax.swing.JLabel ;
@@ -36,6 +43,7 @@ import javax.swing.ListSelectionModel ;
 import javax.swing.TransferHandler ;
 import java.awt.BorderLayout ;
 import java.awt.CardLayout ;
+import java.awt.Dimension ;
 import java.awt.Point ;
 import java.awt.Rectangle ;
 import java.awt.datatransfer.Transferable ;
@@ -46,10 +54,12 @@ import java.awt.event.MouseEvent ;
 import java.util.ArrayList ;
 import java.util.Comparator ;
 import java.util.List ;
+import java.util.Set ;
+import java.util.prefs.Preferences ;
 
 /**
- * Column 2, bottom right (beside the mixing pane): the custom palette. Rows can be sorted by θ, r or the order they
- * were added; in "added" order they can be dragged to reorder. Rows also
+ * Column 2, bottom right (beside the mixing pane): the custom palette. Rows can be sorted by θ, r or a custom order,
+ * which the user sets by dragging rows (new colours go at the end). Rows also
  * drag to the mixing pane, and a colour dragged here from the wheel joins
  * the palette. Click a row
  * to select the colour everywhere; × or Delete removes it; right-click for
@@ -61,11 +71,18 @@ import java.util.List ;
  * Under it, a tab for each open palette (• marks unsaved changes; × closes
  * it). The selected tab is the active palette: the list, the wheel, the
  * gamut and every palette command work on it.
+ *
+ * A switch in the toolbar shows the {@link PhysicalView} beside the list (or
+ * below it): the same colours laid out on a physical palette. Rows drag from
+ * the list into its wells. The list always stays. While the physical view is
+ * on, rows whose colour is on the arrangement it shows get a ✓, and can be
+ * hidden to leave only the colours still to be placed.
  */
 public class PaletteListPanel extends SectionPanel {
 
     private static final String EMPTY = "empty" ;
     private static final String LIST  = "list" ;
+    private static final String ALL_PLACED = "allPlaced" ;
 
     private final StudioModel             model ;
     private final DefaultListModel<ColorRef> rows = new DefaultListModel<>() ;
@@ -76,13 +93,31 @@ public class PaletteListPanel extends SectionPanel {
     private final JPanel                   cardPanel = new JPanel( cards ) ;
     private final JTabbedPane              tabs = new JTabbedPane() ;
 
+    private static final String PREF_PHYSICAL = "physicalView", PREF_BELOW = "physicalBelow",
+                                PREF_HIDE = "hidePlaced" ;
+    private static final int    LIST_WIDTH   = 270 ;
+
+    private final Preferences   prefs = Preferences.userNodeForPackage( PaletteListPanel.class ) ;
+    private final PhysicalView  physical ;
+    private final JPanel        content = new JPanel( new BorderLayout() ) ;   // the list, or the list and the physical view
+    private final JToggleButton physicalSwitch = new JToggleButton( "Physical palette" ) ;
+    private final JButton       side = new JButton() ;
+    private final JToggleButton hidePlaced = new JToggleButton( "Hide placed colours" ) ;
+    private IntConsumer         widen = w -> {} ;
+    private boolean             below ;
+    private Set<ColorRef>       placedNow = Set.of() ;   // as of the last rebuild
+
     /** True while the list is being set from the model, so its listeners don't write back. */
     private boolean syncing ;
 
-    /** @param closeTab closes the open palette at an index (asking about unsaved changes) */
-    public PaletteListPanel( StudioModel model, StudioActions actions, IntConsumer closeTab ) {
+    /**
+     * @param closeTab closes the open palette at an index (asking about unsaved changes)
+     * @param designs  the user's physical palette designs
+     */
+    public PaletteListPanel( StudioModel model, StudioActions actions, IntConsumer closeTab, DesignLibrary designs ) {
         super( "Custom palette" ) ;
         this.model = model ;
+        physical   = new PhysicalView( model, designs ) ;
 
         tabs.setTabLayoutPolicy( JTabbedPane.SCROLL_TAB_LAYOUT ) ;
         tabs.putClientProperty( FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true ) ;
@@ -98,6 +133,7 @@ public class PaletteListPanel extends SectionPanel {
         sortLabel.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
         addHeaderControl( sortLabel ) ;
         addHeaderControl( sort ) ;
+        sort.setToolTipText( "Choose “" + PaletteSort.ADDED + "” to arrange the colours by dragging rows" ) ;
         sort.addActionListener( e -> {
             if( !syncing ) model.setView( model.getView().withPaletteSort( (PaletteSort) sort.getSelectedItem() ) ) ;
         } ) ;
@@ -110,14 +146,18 @@ public class PaletteListPanel extends SectionPanel {
         scroll.setBorder( null ) ;
         cardPanel.add( new PlaceholderBody( "<html><center>Select a colour and use<br>“Add to palette” in the inspector</center></html>" ), EMPTY ) ;
         cardPanel.add( scroll, LIST ) ;
+        cardPanel.add( new PlaceholderBody( "<html><center>Every colour is on the physical palette</center></html>" ), ALL_PLACED ) ;
 
         JPanel top = new JPanel( new BorderLayout() ) ;
-        top.add( toolBar( actions ), BorderLayout.NORTH ) ;
+        JToolBar bar = toolBar( actions ) ;
+        addPhysicalControls( bar ) ;
+        top.add( bar,                BorderLayout.NORTH ) ;
         top.add( tabs,               BorderLayout.CENTER ) ;
         top.add( file,               BorderLayout.SOUTH ) ;
         JPanel body = new JPanel( new BorderLayout() ) ;
-        body.add( top,       BorderLayout.NORTH ) ;
-        body.add( cardPanel, BorderLayout.CENTER ) ;
+        body.add( top,     BorderLayout.NORTH ) ;
+        body.add( content, BorderLayout.CENTER ) ;
+        layOut() ;
         setBody( body ) ;
 
         rebuild() ;
@@ -131,6 +171,93 @@ public class PaletteListPanel extends SectionPanel {
             else if( e instanceof ModelEvent.PaletteDocumentChanged d ) showDocument( d.name(), d.file(), d.dirty() ) ;
             else if( e instanceof ModelEvent.OpenPalettesChanged ) rebuildTabs() ;
         } ) ;
+    }
+
+    // ---------------- Physical view ----------------
+
+    private void addPhysicalControls( JToolBar bar ) {
+        below = prefs.getBoolean( PREF_BELOW, false ) ;
+        physicalSwitch.setSelected( prefs.getBoolean( PREF_PHYSICAL, false ) ) ;
+        physicalSwitch.setToolTipText( "Show these colours on a physical palette, next to the list" ) ;
+        Icons.iconOnly( physicalSwitch, Glyph.PHYSICAL_PALETTE ) ;
+        physicalSwitch.addActionListener( e -> showPhysical( physicalSwitch.isSelected() ) ) ;
+        physical.setReveal( () -> showPhysical( true ) ) ;
+        Icons.iconOnly( side, Glyph.SPLIT_BELOW ) ;
+        side.addActionListener( e -> {
+            below = !below ;
+            prefs.putBoolean( PREF_BELOW, below ) ;
+            widen.accept( below ? -PhysicalView.WIDTH_WANTED : PhysicalView.WIDTH_WANTED ) ;
+            layOut() ;
+        } ) ;
+        hidePlaced.setSelected( prefs.getBoolean( PREF_HIDE, false ) ) ;
+        hidePlaced.setToolTipText( "List only the colours that are not on the physical palette yet" ) ;
+        Icons.iconOnly( hidePlaced, Glyph.HIDE ) ;
+        hidePlaced.addActionListener( e -> {
+            prefs.putBoolean( PREF_HIDE, hidePlaced.isSelected() ) ;
+            rebuild() ;
+        } ) ;
+        physical.setOnShown( this::rebuild ) ;
+        bar.addSeparator() ;
+        bar.add( physicalSwitch ) ;
+        bar.add( side ) ;
+        bar.add( hidePlaced ) ;
+    }
+
+    private void showPhysical( boolean on ) {
+        physicalSwitch.setSelected( on ) ;
+        if( on == prefs.getBoolean( PREF_PHYSICAL, false ) && on == ( physical.getParent() != null ) ) return ;
+        prefs.putBoolean( PREF_PHYSICAL, on ) ;
+        if( !below ) widen.accept( on ? PhysicalView.WIDTH_WANTED : -PhysicalView.WIDTH_WANTED ) ;
+        layOut() ;
+        rebuild() ;
+    }
+
+    /** The colours to mark: those on the arrangement being shown, while the physical view is on. */
+    private Set<ColorRef> placed() {
+        return physicalSwitch.isSelected() ? physical.placed() : Set.of() ;
+    }
+
+    /** Called with how much wider (or, negative, narrower) the panel would like to be when the physical view comes or goes. */
+    public void setWiden( IntConsumer w ) {
+        widen = w ;
+    }
+
+    /** The Physical palette submenu of the Palette menu. */
+    public JMenu buildPhysicalMenu() {
+        JCheckBoxMenuItem show = new JCheckBoxMenuItem( "Show beside the list" ) ;
+        show.setModel( physicalSwitch.getModel() ) ;
+        show.addActionListener( e -> showPhysical( physicalSwitch.isSelected() ) ) ;
+        JCheckBoxMenuItem hide = new JCheckBoxMenuItem( "Hide placed colours in the list" ) ;
+        hide.setModel( hidePlaced.getModel() ) ;
+        return physical.buildMenu( show, hide ) ;
+    }
+
+    private void layOut() {
+        content.removeAll() ;
+        boolean on = physicalSwitch.isSelected() ;
+        if( on ) {
+            JSplitPane split = new JSplitPane( below ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT, true, cardPanel, physical ) ;
+            split.setBorder( null ) ;
+            split.setDividerSize( 8 ) ;
+            split.setResizeWeight( below ? 0.4 : 0 ) ;   // to the right, the list keeps its width
+            cardPanel.setMinimumSize( new Dimension( 140, 60 ) ) ;
+            if( !below ) split.setDividerLocation( LIST_WIDTH ) ;
+            content.add( split, BorderLayout.CENTER ) ;
+        }
+        else content.add( cardPanel, BorderLayout.CENTER ) ;
+        side.setVisible( on ) ;
+        hidePlaced.setVisible( on ) ;
+        side.setText( below ? "Put it to the right of the list" : "Put it below the list" ) ;
+        side.setIcon( Icons.of( below ? Glyph.SPLIT_RIGHT : Glyph.SPLIT_BELOW ) ) ;
+        content.revalidate() ;
+        content.repaint() ;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI() ;
+        // Switched off, the physical view is out of the window and would miss a theme change
+        if( physical != null && physical.getParent() == null ) SwingUtilities.updateComponentTreeUI( physical ) ;
     }
 
     /** One tab per open palette, the active one selected. Tabs hold nothing: the list below shows the active palette. */
@@ -197,7 +324,7 @@ public class PaletteListPanel extends SectionPanel {
     // ---------------- List setup ----------------
 
     private void configureList() {
-        list.setCellRenderer( new PaletteCellRenderer( model ) ) ;
+        list.setCellRenderer( new PaletteCellRenderer( model, ref -> placedNow.contains( ref ) ) ) ;
         list.setSelectionMode( ListSelectionModel.SINGLE_SELECTION ) ;
 
         list.addListSelectionListener( e -> {
@@ -247,7 +374,7 @@ public class PaletteListPanel extends SectionPanel {
             }
         } ) ;
 
-        // Drag to reorder, only in "added" order (the order that is stored)
+        // Drag to reorder, only in the custom order (the one that is stored)
         list.setDragEnabled( true ) ;
         list.setDropMode( DropMode.INSERT ) ;
         list.setTransferHandler( new ReorderHandler() ) ;
@@ -270,11 +397,14 @@ public class PaletteListPanel extends SectionPanel {
             sort.setSelectedItem( order ) ;
 
             rows.clear() ;
-            for( ColorRef ref : sorted( model.getPalette(), order ) ) rows.addElement( ref ) ;
+            placedNow = placed() ;
+            boolean hide = hidePlaced.isSelected() ;
+            for( ColorRef ref : sorted( model.getPalette(), order ) ) if( !hide || !placedNow.contains( ref ) ) rows.addElement( ref ) ;
 
             CustomPalette p = model.getPalette() ;
-            setSubtitle( p.size() + ( p.size() == 1 ? " colour" : " colours" ) + " (" + p.mixCount() + " mixes)" ) ;
-            cards.show( cardPanel, rows.isEmpty() ? EMPTY : LIST ) ;
+            setSubtitle( rows.size() < p.size() ? rows.size() + " of " + p.size() + " colours"     // short: the pane can be narrow
+                         : p.size() + ( p.size() == 1 ? " colour" : " colours" ) + " (" + p.mixCount() + " mixes)" ) ;
+            cards.show( cardPanel, p.size() == 0 ? EMPTY : rows.isEmpty() ? ALL_PLACED : LIST ) ;
         }
         finally {
             syncing = false ;
@@ -321,11 +451,17 @@ public class PaletteListPanel extends SectionPanel {
         return refs ;
     }
 
+    /** Where in the palette a drop between two listed rows belongs: rows may be hidden. Just before the row below, or after the last one. */
+    static int memberIndex( List<ColorRef> members, List<ColorRef> listed, int row ) {
+        if( row < listed.size() ) return members.indexOf( listed.get( row ) ) ;
+        return listed.isEmpty() ? members.size() : members.indexOf( listed.get( listed.size() - 1 ) ) + 1 ;
+    }
+
     // ---------------- Drag and drop ----------------
 
     /**
      * Rows drag out as colours (to the mixing pane, or within the list).
-     * Dropping a row back on the list reorders it, only in "added" order;
+     * Dropping a row back on the list reorders it, only in the custom order;
      * dropping a colour from elsewhere (the wheel) adds it to the palette.
      */
     private class ReorderHandler extends TransferHandler {
@@ -361,7 +497,8 @@ public class PaletteListPanel extends SectionPanel {
                 return true ;
             }
             int from = model.getPalette().members().indexOf( ref ) ;
-            int to   = ( (JList.DropLocation) support.getDropLocation() ).getIndex() ;
+            int to   = memberIndex( model.getPalette().members(), java.util.Collections.list( rows.elements() ),
+                                    ( (JList.DropLocation) support.getDropLocation() ).getIndex() ) ;
             if( from < 0 ) return false ;
             if( to > from ) to-- ;              // Removing the row first shifts the later ones up
             if( to != from ) model.movePaletteMember( from, to ) ;

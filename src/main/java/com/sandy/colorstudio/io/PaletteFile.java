@@ -10,6 +10,7 @@ import com.sandy.colorstudio.core.palette.ColorRef ;
 import com.sandy.colorstudio.core.palette.CustomPalette ;
 import com.sandy.colorstudio.core.palette.Ingredient ;
 import com.sandy.colorstudio.core.palette.Mix ;
+import com.sandy.colorstudio.core.physical.Arrangement ;
 
 import java.io.File ;
 import java.io.IOException ;
@@ -32,9 +33,16 @@ import java.util.function.Predicate ;
  *     "id" : "mix:1", "name" : "Dusk grey", "model" : "wheel-vector",
  *     "recipe" : [ { "id" : "Ultramarine", "parts" : 2 }, { "id" : "Burnt Sienna", "parts" : 1 } ],
  *     "strength" : 0.4
+ *   } ],
+ *   "arrangements" : [ {
+ *     "id" : "5e6f7a8b", "name" : "Plein air", "design" : { … },      see {@link DesignFile}
+ *     "wells"   : { "9f8e7d6c" : "Ultramarine", "0a1b2c3d" : "Ultramarine" },      colour by well id
+ *     "puddles" : [ { "colour" : "mix:1", "x" : 60, "y" : 40, "radius" : 12 } ]    mm
  *   } ]
  * }
  * </pre>
+ * "arrangements" (the palette laid out on physical palettes) is written only
+ * if there are any. Each embeds its design, so the file stands alone.
  * "strength" (thinned with water, 1 = from the tube) is written only for a
  * diluted mix. Members and recipe entries are colour ids (see {@link ColorRef}). Every
  * mix the members need is embedded, so the file stands alone. Derived
@@ -50,13 +58,18 @@ public final class PaletteFile {
     public record Loaded( String name, CustomPalette palette, List<String> unknownIds ) {}
 
     @JsonInclude( JsonInclude.Include.ALWAYS )
-    record Dto( int version, String name, List<String> members, List<MixDto> mixes ) {}
+    record Dto( int version, String name, List<String> members, List<MixDto> mixes,
+                @JsonInclude( JsonInclude.Include.NON_EMPTY ) List<ArrangementDto> arrangements ) {}
 
     /** strength is left out (null) for an undiluted mix. */
     record MixDto( String id, String name, String model, List<PartDto> recipe,
                    @JsonInclude( JsonInclude.Include.NON_NULL ) Double strength ) {}
 
     record PartDto( String id, int parts ) {}
+
+    record ArrangementDto( String id, String name, DesignFile.DesignDto design, Map<String, String> wells, List<PuddleDto> puddles ) {}
+
+    record PuddleDto( String colour, double x, double y, double radius ) {}
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable( SerializationFeature.INDENT_OUTPUT )
@@ -101,7 +114,28 @@ public final class PaletteFile {
             else if( !members.contains( ref ) ) members.add( ref ) ;
         }
         String name = dto.name() == null || dto.name().isBlank() ? nameFromFile( file ) : dto.name() ;
-        return new Loaded( name, new CustomPalette( members, mixes ), unknown ) ;
+        return new Loaded( name, new CustomPalette( members, mixes, readArrangements( dto.arrangements(), unknown ) ), unknown ) ;
+    }
+
+    /** The usable arrangements; one that can't be read is reported in {@code unknown}. The palette drops colours it doesn't have. */
+    private static List<Arrangement> readArrangements( List<ArrangementDto> dtos, List<String> unknown ) {
+        Map<String, Arrangement> out = new LinkedHashMap<>() ;
+        for( ArrangementDto d : dtos == null ? List.<ArrangementDto>of() : dtos ) {
+            try {
+                Map<String, ColorRef> wells = new LinkedHashMap<>() ;
+                if( d.wells() != null ) d.wells().forEach( ( well, colour ) -> wells.put( well, ColorRef.of( colour ) ) ) ;
+                List<Arrangement.Puddle> puddles = new ArrayList<>() ;
+                for( PuddleDto p : d.puddles() == null ? List.<PuddleDto>of() : d.puddles() ) {
+                    puddles.add( new Arrangement.Puddle( ColorRef.of( p.colour() ), p.x(), p.y(), p.radius() ) ) ;
+                }
+                Arrangement a = new Arrangement( d.id(), d.name(), d.design() == null ? null : d.design().toDesign(), wells, puddles ) ;
+                if( out.putIfAbsent( a.id(), a ) != null ) unknown.add( "physical palette " + a.name() + " (defined twice)" ) ;
+            }
+            catch( RuntimeException e ) {
+                unknown.add( "physical palette " + ( d == null ? "" : d.name() ) + " (" + e.getMessage() + ")" ) ;
+            }
+        }
+        return new ArrayList<>( out.values() ) ;
     }
 
     /**
@@ -163,7 +197,14 @@ public final class PaletteFile {
             for( Ingredient i : m.recipe() ) recipe.add( new PartDto( i.ref().id(), i.parts() ) ) ;
             mixes.add( new MixDto( m.id(), m.name(), m.modelId(), recipe, m.strength() < 1 ? m.strength() : null ) ) ;
         }
-        Dto dto = new Dto( VERSION, name, ids, mixes ) ;
+        List<ArrangementDto> arrangements = new ArrayList<>() ;
+        for( Arrangement a : palette.arrangements() ) {
+            Map<String, String> wells = new LinkedHashMap<>() ;
+            a.wells().forEach( ( well, ref ) -> wells.put( well, ref.id() ) ) ;
+            arrangements.add( new ArrangementDto( a.id(), a.name(), DesignFile.DesignDto.of( a.design(), false ), wells,
+                    a.puddles().stream().map( p -> new PuddleDto( p.ref().id(), p.x(), p.y(), p.radius() ) ).toList() ) ) ;
+        }
+        Dto dto = new Dto( VERSION, name, ids, mixes, arrangements ) ;
 
         File dir = file.getAbsoluteFile().getParentFile() ;
         File tmp = File.createTempFile( ".palette-", ".tmp", dir ) ;
