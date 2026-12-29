@@ -38,6 +38,7 @@ import java.awt.event.MouseEvent ;
 import java.awt.geom.AffineTransform ;
 import java.awt.geom.Point2D ;
 import java.awt.geom.Rectangle2D ;
+import java.awt.image.BufferedImage ;
 import java.util.ArrayList ;
 import java.util.List ;
 import java.util.TooManyListenersException ;
@@ -264,36 +265,79 @@ class ArrangementCanvas extends JComponent {
         if( a == null ) return ;
         Graphics2D g = (Graphics2D) g0.create() ;
         try {
-            PaletteRenderer.hints( g ) ;
             AffineTransform t = transform() ;
-            Graphics2D mm = (Graphics2D) g.create() ;
-            mm.transform( t ) ;
-            PaletteRenderer.paint( mm, a.design() ) ;
-            for( Element w : a.design().ofKind( Kind.WELL ) ) {
-                ColorRef ref = a.wells().get( w.id() ) ;
-                if( ref != null ) PaletteRenderer.paintWell( mm, w, colourOf( ref ) ) ;
-            }
-            for( Puddle p : a.puddles() ) {
-                a.design().at( Kind.MIXING, p.x(), p.y() ).ifPresent( m ->
-                        PaletteRenderer.paintPuddle( mm, m.shape(), PaletteRenderer.puddleShape( p.x(), p.y(), p.radius() ), colourOf( p.ref() ) ) ) ;
-            }
-            mm.dispose() ;
-
-            for( Element w : a.design().ofKind( Kind.WELL ) ) {
-                ColorRef ref = a.wells().get( w.id() ) ;
-                if( ref == null ) continue ;
-                paintName( g, model.displayName( ref ), t.createTransformedShape( w.shape() ).getBounds2D(), PaletteRenderer.inkOn( colourOf( ref ) ) ) ;
-                if( ref.id().equals( model.getSelection() ) ) ring( g, t.createTransformedShape( w.shape() ) ) ;
-            }
-            for( Puddle p : a.puddles() ) {
-                if( p.ref().id().equals( model.getSelection() ) ) {
-                    ring( g, t.createTransformedShape( PaletteRenderer.puddleShape( p.x(), p.y(), p.radius() ) ) ) ;
-                }
-            }
+            paint( g, a, t, model.getSelection() ) ;
             if( dropTarget != null ) ring( g, t.createTransformedShape( dropTarget ) ) ;
         }
         finally {
             g.dispose() ;
+        }
+    }
+
+    /** An exported picture's longest side, in px. */
+    private static final int    EXPORT_PX = 2400 ;
+    /** An exported picture is laid out so that its narrowest well is this wide at the names' font size: names fit. */
+    private static final double EXPORT_WELL_WIDTH = 92 ;
+
+    /**
+     * The arrangement being shown, as a picture on white, {@value #EXPORT_PX} px on its longest side
+     * whatever size it is on screen, without the selection ring; null if none is shown.
+     */
+    BufferedImage picture() {
+        Arrangement a = arrangement() ;
+        if( a == null ) return null ;
+        Rectangle2D b = a.design().bounds() ;
+        double w = b.getWidth() + 2 * MARGIN, h = b.getHeight() + 2 * MARGIN ;
+
+        double narrowest = a.design().ofKind( Kind.WELL ).stream().mapToDouble( x -> x.shape().getBounds2D().getWidth() ).min().orElse( 20 ) ;
+        double layout    = EXPORT_WELL_WIDTH / Math.max( 1, narrowest ) ;   // layout px per mm
+        double pxPerMm   = EXPORT_PX / Math.max( w, h ) ;
+
+        BufferedImage img = new BufferedImage( (int)Math.round( w * pxPerMm ), (int)Math.round( h * pxPerMm ), BufferedImage.TYPE_INT_RGB ) ;
+        Graphics2D    g   = img.createGraphics() ;
+        try {
+            g.setColor( Color.WHITE ) ;
+            g.fillRect( 0, 0, img.getWidth(), img.getHeight() ) ;
+            g.scale( pxPerMm / layout, pxPerMm / layout ) ;
+            AffineTransform t = AffineTransform.getScaleInstance( layout, layout ) ;
+            t.translate( MARGIN - b.getX(), MARGIN - b.getY() ) ;
+            paint( g, a, t, null ) ;
+        }
+        finally {
+            g.dispose() ;
+        }
+        return img ;
+    }
+
+    /**
+     * @param t        millimetres to g's units
+     * @param selected id of the colour to ring wherever it is; null for none
+     */
+    private void paint( Graphics2D g, Arrangement a, AffineTransform t, String selected ) {
+        PaletteRenderer.hints( g ) ;
+        Graphics2D mm = (Graphics2D) g.create() ;
+        mm.transform( t ) ;
+        PaletteRenderer.paint( mm, a.design() ) ;
+        for( Element w : a.design().ofKind( Kind.WELL ) ) {
+            ColorRef ref = a.wells().get( w.id() ) ;
+            if( ref != null ) PaletteRenderer.paintWell( mm, w, colourOf( ref ) ) ;
+        }
+        for( Puddle p : a.puddles() ) {
+            a.design().at( Kind.MIXING, p.x(), p.y() ).ifPresent( m ->
+                    PaletteRenderer.paintPuddle( mm, m.shape(), PaletteRenderer.puddleShape( p.x(), p.y(), p.radius() ), colourOf( p.ref() ) ) ) ;
+        }
+        mm.dispose() ;
+
+        for( Element w : a.design().ofKind( Kind.WELL ) ) {
+            ColorRef ref = a.wells().get( w.id() ) ;
+            if( ref == null ) continue ;
+            paintName( g, model.displayName( ref ), t.createTransformedShape( w.shape() ).getBounds2D(), PaletteRenderer.inkOn( colourOf( ref ) ) ) ;
+            if( ref.id().equals( selected ) ) ring( g, t.createTransformedShape( w.shape() ) ) ;
+        }
+        for( Puddle p : a.puddles() ) {
+            if( p.ref().id().equals( selected ) ) {
+                ring( g, t.createTransformedShape( PaletteRenderer.puddleShape( p.x(), p.y(), p.radius() ) ) ) ;
+            }
         }
     }
 

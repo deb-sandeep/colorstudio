@@ -23,6 +23,7 @@ public class WheelFillCache {
     private record Key( int size, WheelFill.Mode mode, List<WheelFill.Stop> stops, double lightness ) {}
 
     private final Runnable onReady ;
+    private final double   immediateScale ;   // above 0: render at once, this many image px per wheel px
 
     private Rendered current ;
     private Key      currentKey ;
@@ -31,7 +32,22 @@ public class WheelFillCache {
 
     /** @param onReady called on the event thread when a new image is ready (e.g. repaint) */
     public WheelFillCache( Runnable onReady ) {
-        this.onReady = onReady ;
+        this( onReady, 0 ) ;
+    }
+
+    private WheelFillCache( Runnable onReady, double immediateScale ) {
+        this.onReady        = onReady ;
+        this.immediateScale = immediateScale ;
+    }
+
+    /**
+     * One that renders while the caller waits, for a picture that must be
+     * complete when it is drawn (an export).
+     *
+     * @param scale fill pixels per wheel pixel
+     */
+    public static WheelFillCache immediate( double scale ) {
+        return new WheelFillCache( () -> {}, scale ) ;
     }
 
     /**
@@ -45,6 +61,11 @@ public class WheelFillCache {
 
     /** As above, for a lightness slice at {@code lightness}. */
     public Rendered get( WheelGeometry geo, WheelFill.Mode mode, List<WheelFill.Stop> stops, double lightness ) {
+        if( immediateScale > 0 ) {
+            int           side = (int)Math.ceil( 2 * geo.getWheelRadiusPx() * immediateScale ) + 2 ;
+            WheelGeometry g    = new WheelGeometry( side, 1 ) ;
+            return new Rendered( WheelFill.render( g, side, side, mode, stops, lightness, () -> false ), g ) ;
+        }
         int  size = (int)Math.ceil( 2 * geo.getWheelRadiusPx() ) + 2 ;
         Key  key  = new Key( size, mode, List.copyOf( stops ), lightness ) ;
 

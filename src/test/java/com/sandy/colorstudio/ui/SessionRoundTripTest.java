@@ -53,7 +53,7 @@ public class SessionRoundTripTest {
         String mixId = a.addLiveMixToPalette() ;                 // a saved mix, now being edited
         a.addToMix( ColorRef.of( "Cadmium Yellow" ) ) ;            // paint not in the palette, in the pane
         a.setMixing( a.getMixing().withStrength( 0.45 ).withName( "Dusk" ) ) ;
-        a.setView( a.getView().withFillMode( ViewSettings.FillMode.LIGHTNESS_SLICE ).withShowLabels( true )
+        a.setView( a.getView().withFillMode( ViewSettings.FillMode.LIGHTNESS_SLICE ).withLabels( ViewSettings.LabelMode.PALETTE )
                     .withPaletteSort( ViewSettings.PaletteSort.R ) ) ;
         a.setFilter( a.getFilter().withFamilies( Set.of( HueFamily.BLUE, HueFamily.ORANGE ) ).withMinR( 0.25 ) ) ;
         a.setSearchSettings( new SearchSettings( 2, false, true ) ) ;
@@ -121,12 +121,22 @@ public class SessionRoundTripTest {
     public void unknownNamesFallBackToDefaults() throws Exception {
         StudioModel b = newModel() ;
         SessionDocument.restore( b, new SessionFile.Session( null, null, null, null,
-                new SessionFile.View( "FROM_THE_FUTURE", 0.7, false, true, "NOPE", 0.5 ),
+                new SessionFile.View( "FROM_THE_FUTURE", 0.7, false, true, "NOPE", 0.5, "NOPE" ),
                 new SessionFile.Filter( "", List.of( "BLUE", "PLAID" ), 0, -180, 180 ), "No such paint", null ) ) ;
         assertEquals( ViewSettings.DEFAULT.fillMode(), b.getView().fillMode() ) ;
         assertEquals( 0.5, b.getView().sliceLightness(), 1e-9 ) ;
         assertEquals( Set.of( HueFamily.BLUE ), b.getFilter().families() ) ;
         assertNull( b.getSelection() ) ;
+    }
+
+    @Test
+    public void olderSessionsKeepTheirLabelsSetting() throws Exception {
+        for( boolean on : new boolean[]{ true, false } ) {
+            StudioModel b = newModel() ;
+            SessionDocument.restore( b, new SessionFile.Session( null, null, null, null,
+                    new SessionFile.View( "GAMUT", 1, on, true, "THETA", 0.5, null ), null, null, null ) ) ;
+            assertEquals( on ? ViewSettings.LabelMode.ALL : ViewSettings.LabelMode.OFF, b.getView().labels() ) ;
+        }
     }
 
     @Test

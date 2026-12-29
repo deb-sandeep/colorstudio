@@ -51,7 +51,7 @@ public class NewSessionTest {
         model.addToMix( ColorRef.of( "Ultramarine" ) ) ;
         model.setTarget( Target.ofHex( "#617A4C" ) ) ;
         model.setSearchSettings( new SearchSettings( 2, false, false ) ) ;
-        model.setView( model.getView().withShowLabels( true ) ) ;
+        model.setView( model.getView().withLabels( ViewSettings.LabelMode.ALL ) ) ;
         model.setFilter( model.getFilter().withMinR( 0.3 ) ) ;
 
         File f = new File( root, "study" + SessionFile.EXTENSION ) ;

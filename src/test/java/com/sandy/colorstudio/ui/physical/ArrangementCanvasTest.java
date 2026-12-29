@@ -57,6 +57,24 @@ public class ArrangementCanvasTest {
     private Point px( int well ) { return px( wells.get( well ) ) ; }
 
     @Test
+    public void thePictureIsLargeWhateverTheScreenSizeAndLeavesOutTheSelection() {
+        canvas.drop( BLUE, px( 0 ), null, false ) ;
+        canvas.setSize( 90, 60 ) ;
+        model.setSelection( null ) ;
+        java.awt.image.BufferedImage plain = canvas.picture() ;
+        assertEquals( 2400, plain.getWidth() ) ;
+        assertEquals( Math.round( 172 * 2400 / 252.0 ), plain.getHeight() ) ;
+
+        model.setSelection( BLUE.id() ) ;
+        java.awt.image.BufferedImage selected = canvas.picture() ;
+        int w = plain.getWidth(), h = plain.getHeight() ;
+        assertArrayEquals( plain.getRGB( 0, 0, w, h, null, 0, w ), selected.getRGB( 0, 0, w, h, null, 0, w ) ) ;
+
+        canvas.show( null ) ;
+        assertNull( canvas.picture() ) ;
+    }
+
+    @Test
     public void sameColourDroppedInTwoWells() {
         assertTrue( canvas.drop( BLUE, px( 0 ), null, false ) ) ;
         assertTrue( canvas.drop( BLUE, px( 9 ), null, false ) ) ;

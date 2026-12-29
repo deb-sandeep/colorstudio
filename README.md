@@ -34,6 +34,13 @@ recipe that matches it (ΔE 0.3).*
     lightness.
   - *Hue anchors* shows the ideal wheel.
   - *Off*.
+- **Palette paints** have a double border, an outer ring in the paint's own
+  colour, so they stand out from the rest of the supply.
+- **Export:** the panel's export button (or File → *Export colour space
+  image…*) writes a 2400 px picture of the wheel with its current fill, filters,
+  labels and theme. The selection ring is left out.
+- **Labels:** *Off*, *Palette* (only your palette's paints and mixes) or *All*.
+  The selected colour is always named.
 - **Achievable gamut:** the convex hull of the palette's colours, drawn as a
   dotted outline.
 - **Gestures:**
@@ -56,6 +63,8 @@ recipe that matches it (ΔE 0.3).*
   mixes on its mixing areas. Placed colours are ticked in the list, and can be
   hidden to see what is left. One palette can have several such layouts, saved in
   its file.
+- **Export** the physical palette as a picture, 2400 px on its longest side, with
+  every colour named in its well: the export button above it, or the File menu.
 - Draw your own physical palettes, to scale, in the **palette designer**: body
   parts, wells, mixing areas and thumb holes, as rectangles, ovals or circles, freehand or traced over a photo.
   Designs are kept in `~/.colorstudio/physical-palettes`.

@@ -21,6 +21,7 @@ import com.sandy.colorstudio.ui.wheel.layers.WheelFrameLayer ;
 
 import javax.swing.JComponent ;
 import javax.swing.TransferHandler ;
+import javax.swing.UIManager ;
 import java.awt.Point ;
 import java.awt.datatransfer.Transferable ;
 import java.awt.Cursor ;
@@ -31,7 +32,9 @@ import java.awt.RenderingHints ;
 import java.awt.Toolkit ;
 import java.awt.event.MouseAdapter ;
 import java.awt.event.MouseEvent ;
+import java.awt.image.BufferedImage ;
 import java.util.List ;
+import java.util.function.Supplier ;
 
 /**
  * The colour wheel, drawn as a stack of {@link Layer}s (bottom first):
@@ -67,16 +70,7 @@ public class ColourWheelComponent extends JComponent {
         this.hits  = new WheelHitTester( model ) ;
         ColorMenu paintMenu = new ColorMenu( model, true ) ;
 
-        WheelFillCache fill = new WheelFillCache( this::repaint ) ;
-        layers = List.of(
-                new WheelBackgroundLayer(),
-                new WheelFillLayer( model, fill ),
-                new WheelFrameLayer(),
-                new GamutLayer( model ),
-                new PaintsLayer( model ),
-                new MixesLayer( model ),
-                new LiveMixLayer( model ),
-                new TargetLayer( model, () -> targetDrag ) ) ;
+        layers = layers( model, new WheelFillCache( this::repaint ), model::getSelection, () -> targetDrag ) ;
         setTransferHandler( new DragOut() ) ;
 
         setOpaque( false ) ;
@@ -183,6 +177,59 @@ public class ColourWheelComponent extends JComponent {
         addMouseMotionListener( mouse ) ;
     }
 
+    private static List<Layer> layers( StudioModel model, WheelFillCache fill, Supplier<String> selection, Supplier<WheelPoint> targetDrag ) {
+        return List.of(
+                new WheelBackgroundLayer(),
+                new WheelFillLayer( model, fill ),
+                new WheelFrameLayer(),
+                new GamutLayer( model ),
+                new PaintsLayer( model, selection ),
+                new MixesLayer( model, selection ),
+                new LiveMixLayer( model ),
+                new TargetLayer( model, targetDrag ) ) ;
+    }
+
+    /** Side of an exported picture, in wheel pixels (which set how big the dots and names are), and image px for each. */
+    private static final int EXPORT_SIDE = 800, EXPORT_SCALE = 3 ;
+
+    /**
+     * The wheel as a picture, {@value #EXPORT_SIDE} × {@value #EXPORT_SCALE} px square whatever
+     * size it is on screen: the current fill, filters, labels and theme, without the selection ring.
+     */
+    public static BufferedImage picture( StudioModel model ) {
+        int           px  = EXPORT_SIDE * EXPORT_SCALE ;
+        BufferedImage img = new BufferedImage( px, px, BufferedImage.TYPE_INT_RGB ) ;
+        Graphics2D    g   = img.createGraphics() ;
+        try {
+            g.setColor( UIManager.getColor( "Panel.background" ) ) ;
+            g.fillRect( 0, 0, px, px ) ;
+            g.scale( EXPORT_SCALE, EXPORT_SCALE ) ;
+            // The fill is a smooth gradient, so it is made at wheel size and scaled up: much quicker, and looks the same
+            render( g, WheelGeometry.forBounds( EXPORT_SIDE, EXPORT_SIDE, MARGIN_FRAC ),
+                    layers( model, WheelFillCache.immediate( 1 ), () -> null, () -> null ) ) ;
+        }
+        finally {
+            g.dispose() ;
+        }
+        return img ;
+    }
+
+    private static void render( Graphics2D g, WheelGeometry geo, List<Layer> layers ) {
+        g.setRenderingHint( RenderingHints.KEY_ANTIALIASING,      RenderingHints.VALUE_ANTIALIAS_ON ) ;
+        g.setRenderingHint( RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON ) ;
+        g.setRenderingHint( RenderingHints.KEY_STROKE_CONTROL,    RenderingHints.VALUE_STROKE_PURE ) ;
+        g.setRenderingHint( RenderingHints.KEY_INTERPOLATION,     RenderingHints.VALUE_INTERPOLATION_BILINEAR ) ;
+        for( Layer layer : layers ) {
+            Graphics2D lg = (Graphics2D) g.create() ;   // Layers can't leak state into each other
+            try {
+                layer.render( lg, geo ) ;
+            }
+            finally {
+                lg.dispose() ;
+            }
+        }
+    }
+
     /**
      * The target from an Option-Shift-click: a paint or mix under the pointer
      * gives its own colour; elsewhere on the wheel, the point at the lightness
@@ -233,21 +280,8 @@ public class ColourWheelComponent extends JComponent {
     protected void paintComponent( Graphics g0 ) {
         Graphics2D g = (Graphics2D) g0.create() ;
         try {
-            g.setRenderingHint( RenderingHints.KEY_ANTIALIASING,      RenderingHints.VALUE_ANTIALIAS_ON ) ;
-            g.setRenderingHint( RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON ) ;
-            g.setRenderingHint( RenderingHints.KEY_STROKE_CONTROL,    RenderingHints.VALUE_STROKE_PURE ) ;
-            g.setRenderingHint( RenderingHints.KEY_INTERPOLATION,     RenderingHints.VALUE_INTERPOLATION_BILINEAR ) ;
-
             WheelGeometry geo = geometry() ;
-            for( Layer layer : layers ) {
-                Graphics2D lg = (Graphics2D) g.create() ;   // Layers can't leak state into each other
-                try {
-                    layer.render( lg, geo ) ;
-                }
-                finally {
-                    lg.dispose() ;
-                }
-            }
+            render( g, geo, layers ) ;
             locate.paint( g, geo ) ;
         }
         finally {

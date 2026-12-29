@@ -15,6 +15,7 @@ import java.awt.FontMetrics ;
 import java.awt.Graphics2D ;
 import java.awt.geom.Point2D ;
 import java.awt.geom.RoundRectangle2D ;
+import java.util.function.Supplier ;
 
 /**
  * The custom palette's mixes, as rounded squares at their (r, theta), so
@@ -23,10 +24,16 @@ import java.awt.geom.RoundRectangle2D ;
  */
 public class MixesLayer implements Layer {
 
-    private final StudioModel model ;
+    private final StudioModel      model ;
+    private final Supplier<String> selection ;   // id of the colour to ring and name; null for none
 
     public MixesLayer( StudioModel model ) {
-        this.model = model ;
+        this( model, model::getSelection ) ;
+    }
+
+    public MixesLayer( StudioModel model, Supplier<String> selection ) {
+        this.model     = model ;
+        this.selection = selection ;
     }
 
     /** Half the side of a mix square, in px. Shared with hit testing. */
@@ -42,7 +49,7 @@ public class MixesLayer implements Layer {
     @Override
     public void render( Graphics2D g, WheelGeometry geo ) {
         double h = halfSide( geo ) ;
-        String selected = model.getSelection() ;
+        String selected = selection.get() ;
         Point2D.Double selPoint = null ;
         String         selName  = null ;
 

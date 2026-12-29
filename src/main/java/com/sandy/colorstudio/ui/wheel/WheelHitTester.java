@@ -17,8 +17,8 @@ import java.awt.geom.Point2D ;
  */
 public class WheelHitTester {
 
-    /** Extra px around a swatch that still counts as a hit. */
-    private static final double SLOP_PX = 3 ;
+    /** Extra px around a swatch that still counts as a hit; covers the ring of a palette paint. */
+    private static final double SLOP_PX = PaintsLayer.RING_REACH_PX ;
 
     private final StudioModel model ;
 

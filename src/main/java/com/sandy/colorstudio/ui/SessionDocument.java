@@ -20,6 +20,7 @@ import com.sandy.colorstudio.model.StudioModel ;
 import com.sandy.colorstudio.model.Target ;
 import com.sandy.colorstudio.model.ViewSettings ;
 import com.sandy.colorstudio.model.ViewSettings.FillMode ;
+import com.sandy.colorstudio.model.ViewSettings.LabelMode ;
 import com.sandy.colorstudio.model.ViewSettings.PaletteSort ;
 import com.sandy.colorstudio.model.WheelFilter ;
 
@@ -276,8 +277,8 @@ public class SessionDocument {
         return new Session( palette == null ? null : palette.getAbsolutePath(),
                             mixing( m ), target,
                             new SessionFile.Search( ss.maxColours(), ss.preferPalette(), ss.allowWater() ),
-                            new SessionFile.View( v.fillMode().name(), v.fillStrength(), v.showLabels(), v.showGamut(),
-                                                  v.paletteSort().name(), v.sliceLightness() ),
+                            new SessionFile.View( v.fillMode().name(), v.fillStrength(), v.labels() == LabelMode.ALL, v.showGamut(),
+                                                  v.paletteSort().name(), v.sliceLightness(), v.labels().name() ),
                             new SessionFile.Filter( f.name(), families, f.minR(), f.thetaFrom(), f.thetaTo() ),
                             model.getSelection(), results, null,
                             model.getImageState().map( SessionDocument::imageData ).orElse( null ),
@@ -431,7 +432,8 @@ public class SessionDocument {
             SessionFile.View d = s.view() ;
             view = new ViewSettings( Prefs.parseEnum( FillMode.class, d.fillMode(), view.fillMode() ),
                                      d.fillStrength() > 0 ? d.fillStrength() : view.fillStrength(),
-                                     d.labels(), d.gamut(),
+                                     Prefs.parseEnum( LabelMode.class, d.labelMode(), d.labels() ? LabelMode.ALL : LabelMode.OFF ),
+                                     d.gamut(),
                                      Prefs.parseEnum( PaletteSort.class, d.paletteSort(), view.paletteSort() ),
                                      d.sliceLightness() > 0 ? d.sliceLightness() : view.sliceLightness() ) ;
         }

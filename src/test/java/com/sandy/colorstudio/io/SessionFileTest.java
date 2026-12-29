@@ -31,7 +31,7 @@ public class SessionFileTest {
                                         "Shadow", "wheel-vector", 0.4, "mix:olive" ),
                 new SessionFile.TargetData( "#617A4C", 0.35, 70, 0.55, "HEX", "#617A4C" ),
                 new SessionFile.Search( 2, false, true ),
-                new SessionFile.View( "LIGHTNESS_SLICE", 0.8, true, false, "R", 0.55 ),
+                new SessionFile.View( "LIGHTNESS_SLICE", 0.8, true, false, "R", 0.55, "ALL" ),
                 new SessionFile.Filter( "sienna", List.of( "ORANGE", "RED" ), 0.2, -150, 30 ),
                 "Burnt Sienna", null ) ;
     }

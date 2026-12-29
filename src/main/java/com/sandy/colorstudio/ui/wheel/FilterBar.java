@@ -7,6 +7,7 @@ import com.sandy.colorstudio.colorwheel.HueFamily ;
 import com.sandy.colorstudio.model.StudioModel ;
 import com.sandy.colorstudio.model.ViewSettings ;
 import com.sandy.colorstudio.model.ViewSettings.FillMode ;
+import com.sandy.colorstudio.model.ViewSettings.LabelMode ;
 import com.sandy.colorstudio.model.WheelFilter ;
 import com.sandy.colorstudio.model.event.ModelEvent ;
 import com.sandy.colorstudio.ui.common.SwatchIcon ;
@@ -38,8 +39,8 @@ import java.util.Map ;
  * <pre>
  *  [ Filter by name…                                   ]
  *  (All) (Blue) (Green) (Yellow) (Orange) (Red) (Violet)
- *  r ≥ ━━○━━ 0.00    θ from [-180] to [180]
- *  Wheel fill [Off ▾]  Strength ━━○━━   ☑ Achievable gamut  ☐ Labels  [Reset]
+ *  r ≥ ━━○━━ 0.00    θ from [-180] to [180]   Labels [Off ▾]
+ *  Wheel fill [Off ▾]  Strength ━━○━━   ☑ Achievable gamut  [Reset]
  * </pre>
  * Filter controls write {@link WheelFilter}; fill and labels write
  * {@link ViewSettings}. Both also follow the model, so Reset (or a loaded
@@ -62,7 +63,7 @@ public class FilterBar extends JPanel {
     private final JLabel                        sliceLabel = new JLabel( "L" ) ;
     private final JSlider                       slice     = new JSlider( 5, 98, 65 ) ;
     private final JLabel                        sliceValue = new JLabel( "0.65" ) ;
-    private final JCheckBox                     labels    = new JCheckBox( "Labels" ) ;
+    private final JComboBox<LabelMode>          labels    = new JComboBox<>( LabelMode.values() ) ;
     private final JCheckBox                     gamut     = new JCheckBox( "Achievable gamut" ) ;
     private final JButton                       reset     = new JButton( "Reset" ) ;
 
@@ -95,7 +96,7 @@ public class FilterBar extends JPanel {
         }
         add( chipRow ) ;
 
-        // Row 3: r and theta ranges
+        // Row 3: r and theta ranges, and labels (here because row 4 has no width to spare)
         minR.setPreferredSize( new Dimension( 110, minR.getPreferredSize().height ) ) ;
         minRValue.putClientProperty( FlatClientProperties.STYLE_CLASS, "monospaced" ) ;
         JPanel rangeRow = row() ;
@@ -107,9 +108,12 @@ public class FilterBar extends JPanel {
         rangeRow.add( thetaFrom ) ;
         rangeRow.add( new JLabel( "to" ) ) ;
         rangeRow.add( thetaTo ) ;
+        rangeRow.add( Box.createHorizontalStrut( 12 ) ) ;
+        rangeRow.add( new JLabel( "Labels" ) ) ;
+        rangeRow.add( labels ) ;
         add( rangeRow ) ;
 
-        // Row 4: fill, labels, reset
+        // Row 4: fill, gamut, reset
         strength.setPreferredSize( new Dimension( 90, strength.getPreferredSize().height ) ) ;
         slice.setPreferredSize( new Dimension( 120, slice.getPreferredSize().height ) ) ;
         slice.setToolTipText( "Lightness of the slice. It is the target's lightness: moving one moves the other" ) ;
@@ -125,7 +129,6 @@ public class FilterBar extends JPanel {
         viewRow.add( strength ) ;
         viewRow.add( Box.createHorizontalStrut( 8 ) ) ;
         viewRow.add( gamut ) ;
-        viewRow.add( labels ) ;
         viewRow.add( Box.createHorizontalStrut( 8 ) ) ;
         viewRow.add( reset ) ;
         add( viewRow ) ;
@@ -168,7 +171,8 @@ public class FilterBar extends JPanel {
             sliceValue.setText( String.format( "%.2f", slice.getValue() / 100.0 ) ) ;
             view( model.getView().withSliceLightness( slice.getValue() / 100.0 ) ) ;
         } ) ;
-        labels  .addActionListener( e -> view( model.getView().withShowLabels( labels.isSelected() ) ) ) ;
+        labels  .addActionListener( e -> view( model.getView().withLabels( (LabelMode) labels.getSelectedItem() ) ) ) ;
+        labels  .setToolTipText( "Name no colours, only the custom palette's, or all of them; the selected colour is always named" ) ;
         gamut   .addActionListener( e -> view( model.getView().withShowGamut( gamut.isSelected() ) ) ) ;
         gamut   .setToolTipText( "Outline of the colours the custom palette can mix" ) ;
 
@@ -222,7 +226,7 @@ public class FilterBar extends JPanel {
             sliceLabel.setVisible( sliceOn ) ;
             slice     .setVisible( sliceOn ) ;
             sliceValue.setVisible( sliceOn ) ;
-            labels  .setSelected( v.showLabels() ) ;
+            labels  .setSelectedItem( v.labels() ) ;
             gamut   .setSelected( v.showGamut() ) ;
             boolean fillOn = v.fillMode() != FillMode.OFF ;
             strengthLabel.setVisible( fillOn ) ;

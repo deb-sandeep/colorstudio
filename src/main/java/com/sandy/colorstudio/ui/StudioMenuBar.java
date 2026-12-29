@@ -2,6 +2,7 @@ package com.sandy.colorstudio.ui;
 
 import com.sandy.colorstudio.ui.StudioActions.Id ;
 
+import javax.swing.Action ;
 import javax.swing.ButtonGroup ;
 import javax.swing.JCheckBoxMenuItem ;
 import javax.swing.JMenu ;
@@ -16,7 +17,8 @@ import javax.swing.JRadioButtonMenuItem ;
  */
 public class StudioMenuBar extends JMenuBar {
 
-    public StudioMenuBar( StudioActions actions, JMenu imageMenu, JMenu autosaveMenu, JMenu physicalMenu ) {
+    public StudioMenuBar( StudioActions actions, JMenu imageMenu, JMenu autosaveMenu, JMenu physicalMenu,
+                          Action... exports ) {
 
         JMenu file = new JMenu( "File" ) ;
         file.add( actions.get( Id.NEW_SESSION ) ) ;
@@ -24,6 +26,8 @@ public class StudioMenuBar extends JMenuBar {
         file.add( actions.get( Id.SAVE_SESSION ) ) ;
         file.add( actions.get( Id.SAVE_SESSION_AS ) ) ;
         file.add( autosaveMenu ) ;
+        file.addSeparator() ;
+        for( Action a : exports ) file.add( a ) ;
         file.addSeparator() ;
         file.add( actions.get( Id.EXIT ) ) ;
         add( file ) ;

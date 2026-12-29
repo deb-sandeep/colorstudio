@@ -187,8 +187,12 @@ public final class SessionFile {
 
     public record Search( int maxColours, boolean preferPalette, boolean allowWater ) {}
 
+    /**
+     * @param labels    true if every colour is named; what sessions held before {@code labelMode}
+     * @param labelMode which colours are named; null in older sessions, where {@code labels} decides
+     */
     public record View( String fillMode, double fillStrength, boolean labels, boolean gamut,
-                        String paletteSort, double sliceLightness ) {}
+                        String paletteSort, double sliceLightness, String labelMode ) {}
 
     public record Filter( String name, List<String> families, double minR, int thetaFrom, int thetaTo ) {}
 

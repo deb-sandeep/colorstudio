@@ -126,7 +126,8 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
 
         imagePanel = new ImagePanel( model ) ;
         imagePanel.addMaximizeButton( actions.get( StudioActions.Id.MAXIMIZE_IMAGE ) ) ;
-        panels.put( StudioPanel.COLOUR_SPACE, new ColourSpacePanel( model, actions ) ) ;
+        ColourSpacePanel colourSpace = new ColourSpacePanel( model, actions ) ;
+        panels.put( StudioPanel.COLOUR_SPACE, colourSpace ) ;
         panels.put( StudioPanel.INSPECTOR,    new InspectorPanel( model, actions ) ) ;
         panels.put( StudioPanel.IMAGE,        imagePanel ) ;
         panels.put( StudioPanel.MIXING,       new MixingPanel( model, search ) ) ;
@@ -150,7 +151,10 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         autosave = new Autosave( sessionDoc ) ;
         autosave.addStatusListener( status::showMessage ) ;
         imagePanel.addStatusListener( status::showMessage ) ;
-        setJMenuBar( new StudioMenuBar( actions, imagePanel.buildMenu(), autosave.buildMenu( this ), palettePanel.buildPhysicalMenu() ) ) ;
+        colourSpace.setOnStatus( status::showMessage ) ;
+        palettePanel.setOnStatus( status::showMessage ) ;
+        setJMenuBar( new StudioMenuBar( actions, imagePanel.buildMenu(), autosave.buildMenu( this ), palettePanel.buildPhysicalMenu(),
+                                       colourSpace.exportAction(), palettePanel.exportPhysicalAction() ) ) ;
         setContentPane( content ) ;
 
         showDocument() ;

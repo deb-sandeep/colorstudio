@@ -25,14 +25,15 @@ public class WheelLegend extends JPanel {
     private static final Color SAMPLE = new Color( 0x8C, 0x8C, 0x94 ) ;
 
     public WheelLegend() {
-        super( new FlowLayout( FlowLayout.CENTER, 14, 2 ) ) ;
+        super( new FlowLayout( FlowLayout.CENTER, 8, 2 ) ) ;
         setBorder( BorderFactory.createEmptyBorder( 2, 8, 8, 8 ) ) ;
-        add( entry( "Supply paint",       new Mark( false, 1f ) ) ) ;
-        add( entry( "Selected",           new Mark( true,  1f ) ) ) ;
-        add( entry( "Filtered out",       new Mark( false, 0.25f ) ) ) ;
+        add( entry( "Supply paint",       new Mark( (Color) null, 1f ) ) ) ;
+        add( entry( "In palette",         new Mark( SAMPLE, 1f ) ) ) ;
+        add( entry( "Selected",           new Mark( UiKeys.WHEEL_SELECTION_RING, 1f ) ) ) ;
+        add( entry( "Filtered out",       new Mark( (Color) null, 0.25f ) ) ) ;
         add( entry( "Custom mix",         new Shape( false ) ) ) ;
         add( entry( "Live mix",           new Shape( true ) ) ) ;
-        add( entry( "Achievable gamut",   new GamutMark() ) ) ;
+        add( entry( "Gamut",              new GamutMark() ) ) ;
         add( entry( "Target",             new TargetMark() ) ) ;
     }
 
@@ -111,11 +112,18 @@ public class WheelLegend extends JPanel {
 
     /** A small paint dot, optionally ringed or faded, as drawn on the wheel. */
     private static class Mark implements Icon {
-        private final boolean ring ;
-        private final float   alpha ;
+        private final java.util.function.Supplier<Color> ring ;   // asked at each paint, so it follows the theme
+        private final float                              alpha ;
 
-        Mark( boolean ring, float alpha ) {
-            this.ring  = ring ;
+        /** @param ring colour of the ring, or null for none */
+        Mark( Color ring, float alpha ) {
+            this.ring  = () -> ring ;
+            this.alpha = alpha ;
+        }
+
+        /** @param ringKey theme key of the ring's colour */
+        Mark( String ringKey, float alpha ) {
+            this.ring  = () -> UiKeys.color( ringKey ) ;
             this.alpha = alpha ;
         }
 
@@ -127,9 +135,10 @@ public class WheelLegend extends JPanel {
             g.setComposite( java.awt.AlphaComposite.getInstance( java.awt.AlphaComposite.SRC_OVER, alpha ) ) ;
             g.setColor( SAMPLE ) ;
             g.fill( new Ellipse2D.Double( cx - r, cy - r, 2 * r, 2 * r ) ) ;
-            if( ring ) {
+            Color ringColour = ring.get() ;
+            if( ringColour != null ) {
                 g.setStroke( new BasicStroke( 1.5f ) ) ;
-                g.setColor( UiKeys.color( UiKeys.WHEEL_SELECTION_RING ) ) ;
+                g.setColor( ringColour ) ;
                 g.draw( new Ellipse2D.Double( cx - r - 2.5, cy - r - 2.5, 2 * r + 5, 2 * r + 5 ) ) ;
             }
             g.dispose() ;

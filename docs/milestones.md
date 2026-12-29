@@ -934,6 +934,9 @@ Notes:
 | 2026-12-10 | Sessions save the selection but it doesn't count as an unsaved change. Saving a session saves unsaved palette changes first. Restoring a session never starts a search. |
 | 2026-12-11 | Layout: the image takes column 2's full width; mixing and the custom palette share one row under it (palette on the right, keeping its width). Image tools' settings live in a tool control panel beside the rail (titled, foldable, closable sections) instead of strips and side columns. |
 | 2026-12-11 | The main toolbar is gone (it held only Open / Save session, Undo / Redo, Find mix and the theme switch, all in the menus; the session name is in the window title). View → Main toolbar and its preference went with it. |
+| 2026-12-28 | Wheel labels are a choice of Off / Palette / All instead of a checkbox. Palette and All also name the palette's mixes. Sessions store it as `labelMode`; without one, the old `labels` flag means All or Off. |
+| 2026-12-28 | On the wheel, the custom palette's paints get a double border (a gap, then a ring in the paint's own colour) and are drawn over the other paints. Mixes keep their squares, which already set them apart. |
+| 2026-12-28 | The wheel and the physical palette export as pictures drawn afresh at 2400 px, not screenshots, so they don't depend on the window size. Both leave out the selection ring; the wheel keeps its current view settings and theme, the palette is on white. |
 
 ## Open questions
 

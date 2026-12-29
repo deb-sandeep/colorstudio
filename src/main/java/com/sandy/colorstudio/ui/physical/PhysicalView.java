@@ -14,6 +14,10 @@ import com.sandy.colorstudio.ui.common.Icons ;
 import com.sandy.colorstudio.ui.common.Icons.Glyph ;
 import com.sandy.colorstudio.ui.common.PlaceholderBody ;
 
+import com.sandy.colorstudio.ui.common.ImageExport ;
+import javax.swing.AbstractAction ;
+import javax.swing.Action ;
+import java.awt.event.ActionEvent ;
 import javax.swing.BorderFactory ;
 import javax.swing.DefaultListCellRenderer ;
 import javax.swing.JButton ;
@@ -63,6 +67,8 @@ public class PhysicalView extends JPanel {
     private final Set<String>       recent  = new LinkedHashSet<>() ;   // ids shown, latest last: which to show on coming back to a tab
     private Runnable reveal = () -> {} ;
     private Runnable onShown = () -> {} ;
+    private Consumer<String> onStatus = s -> {} ;
+    private final Action export ;
     private boolean  syncing ;
 
     public PhysicalView( StudioModel model, DesignLibrary library ) {
@@ -91,13 +97,18 @@ public class PhysicalView extends JPanel {
         Icons.iconOnly( edit, Glyph.EDIT ) ;
         edit.setToolTipText( "Open it in the palette designer" ) ;
         edit.addActionListener( e -> current().ifPresent( a -> editDesign( latest( a.design() ) ) ) ) ;
+        export = new AbstractAction( "Export physical palette image…" ) {
+            @Override public void actionPerformed( ActionEvent e ) { exportImage() ; }
+        } ;
+        export.putValue( Action.SHORT_DESCRIPTION, "Write a picture of the palette with its colours in their wells" ) ;
+        Icons.withIcon( export, Glyph.EXPORT ) ;
         JButton more = new JButton( "More" ) ;
         more.setToolTipText( "Fill, empty, rename, copy, remove; design palettes" ) ;
         Icons.iconOnly( more, Glyph.OPTIONS ) ;
         more.addActionListener( e -> popup( more, this::fillMenu ) ) ;
 
         JPanel buttons = new JPanel( new FlowLayout( FlowLayout.RIGHT, 2, 0 ) ) ;
-        for( JButton b : new JButton[]{ add, edit, more } ) buttons.add( b ) ;
+        for( JButton b : new JButton[]{ add, edit, Icons.iconOnly( new JButton( export ), Glyph.EXPORT ), more } ) buttons.add( b ) ;
         JPanel top = new JPanel( new BorderLayout( 6, 0 ) ) ;
         top.setBorder( BorderFactory.createEmptyBorder( 4, 8, 4, 4 ) ) ;
         top.add( chooser, BorderLayout.CENTER ) ;
@@ -127,6 +138,21 @@ public class PhysicalView extends JPanel {
     /** Run when a command needs this view on screen (it may be switched off). */
     public void setReveal( Runnable r ) {
         reveal = r ;
+    }
+
+    /** Given a short message for the status bar after an export. */
+    public void setOnStatus( Consumer<String> l ) {
+        onStatus = l ;
+    }
+
+    /** Exports the arrangement being shown; disabled while there is none. */
+    public Action exportAction() {
+        return export ;
+    }
+
+    private void exportImage() {
+        current().ifPresent( a -> ImageExport.run( this, "Export physical palette image", model.getPaletteName() + " on " + a.name(),
+                                                   canvas::picture, m -> onStatus.accept( m ) ) ) ;
     }
 
     /** Run when another arrangement is chosen, so {@link #placed} may differ. (Edits arrive as palette changes.) */
@@ -168,6 +194,7 @@ public class PhysicalView extends JPanel {
             syncing = false ;
         }
         edit.setEnabled( shown != null ) ;
+        export.setEnabled( shown != null ) ;
         canvas.show( shown == null ? null : shown.id() ) ;
         cards.show( middle, shown == null ? NONE : SHOWN ) ;
         count.setVisible( shown != null ) ;
@@ -272,6 +299,7 @@ public class PhysicalView extends JPanel {
         boolean older = a != null && mine.stream().anyMatch( d -> d.id().equals( a.design().id() ) && !d.withPhoto( null ).equals( a.design() ) ) ;
         if( older ) item( m, true, "Use the latest version of its design", () -> model.updateDesign( latest( a.design() ) ) ) ;
         item( m, a != null, "Remove from this palette", () -> model.removeArrangement( a.id() ) ) ;
+        m.add( export ) ;
         m.addSeparator() ;
 
         JMenu add = new JMenu( "Add a physical palette" ) ;

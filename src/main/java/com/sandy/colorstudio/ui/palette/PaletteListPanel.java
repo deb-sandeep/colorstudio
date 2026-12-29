@@ -1,5 +1,6 @@
 package com.sandy.colorstudio.ui.palette;
 
+import java.util.function.Consumer ;
 import javax.swing.JTabbedPane ;
 import java.util.function.IntConsumer ;
 
@@ -220,6 +221,16 @@ public class PaletteListPanel extends SectionPanel {
     /** Called with how much wider (or, negative, narrower) the panel would like to be when the physical view comes or goes. */
     public void setWiden( IntConsumer w ) {
         widen = w ;
+    }
+
+    /** Given a short message for the status bar after an export. */
+    public void setOnStatus( Consumer<String> l ) {
+        physical.setOnStatus( l ) ;
+    }
+
+    /** Exports a picture of the physical palette being shown. */
+    public Action exportPhysicalAction() {
+        return physical.exportAction() ;
     }
 
     /** The Physical palette submenu of the Palette menu. */
